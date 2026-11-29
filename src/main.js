@@ -1,0 +1,1574 @@
+import { registerPlugin } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
+import { normalizeTags, unionTags } from './tags.js';
+import { createMerge } from './merge.js';
+import { createDupes } from './dupes.js';
+import { DATA_COLS, SCHEMA_VERSION, schemaSql, KIMENO_SQL, makeUid, mhtmlIdOfUid } from './schema.js';
+import pkg from '../package.json';
+
+// Saját natív plugin (android-extra/CikkPlugin.java). A __MOCK_CK__ csak az automatikus tesztekhez van.
+const NATIVE = window.__MOCK_CK__ || registerPlugin('CikkNative');
+
+// A verziószám egyetlen helyen van: a package.json "version" mezőjében.
+const VERSION = 'v' + pkg.version.replace(/\.0$/, '');
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const errText = e => (e && (e.message || e.errorMessage)) || String(e);
+
+const ROOT = '/storage/emulated/0/Norbi/Cikkek';
+const DEFAULT_PATHS = {
+  hr: ROOT + '/hr.db',
+  bm: ROOT + '/bm.db',
+  hb: ROOT + '/hb.db',
+  mhtml: ROOT + '/MHTML',                     // az offline (MHTML) cikkek mappája – nem adatbázis
+};
+const DB_NAMES = { hr: '📰 HR', bm: '📚 BM', hb: '🏹 HB' };
+const DB_FILES = { hr: 'hr.db', bm: 'bm.db', hb: 'hb.db' };
+const BM_STATUS = 'ÚJ FOGÁS (Radar)';
+const NO_SOURCE = 'Rovaton kívüli (Vegyes)';
+const AI_NAMES = { openai: 'GPT', gpt: 'GPT', chatgpt: 'GPT', anthropic: 'Claude', claude: 'Claude', gemini: 'Gemini', google: 'Gemini' };
+
+$('ver').textContent = VERSION;
+document.title = 'Cikkek ' + VERSION;
+
+// ── állapot ─────────────────────────────────────────────────────────────────────
+const DBS = { hr: { open: false, size: 0, kind: '' }, bm: { open: false, size: 0, kind: '' }, hb: { open: false, size: 0, kind: '' } };
+let act = 'hr';                                // az aktív (megjelenített) adatbázis
+let allIds = [], idx = 0, cur = null;          // a lista csak azonosítókat tárol, a cikk külön töltődik
+let viewMode = 'all';                          // all | prot | saved | read | del | ai
+const flt = { sel: new Set(), excl: false, onlyNew: false };
+const fltActive = () => flt.sel.size > 0 || flt.onlyNew;
+// 🧠 Ellenőrzés: kinek a döntése (ai = AI-javaslatos, még eldöntetlen | mine = már eldöntött), javaslat, %-tartomány…
+const tflt = { who: 'ai', sug: 'all', from: 0, to: 100, unsure: false, dec: new Set(), aiRel: 'all', noReason: false, pctSort: true };
+const triFiltActive = () => tflt.who !== 'ai' || tflt.sug !== 'all' || tflt.from > 0 || tflt.to < 100 || tflt.unsure || tflt.dec.size > 0 || tflt.aiRel !== 'all' || tflt.noReason;
+let sortMode = 'random';
+let lastAction = null, searchTimer = null, statsTimer = null;
+let renderTok = 0, statsTok = 0, listTok = 0, busy = false;
+let pendingShare = null;
+let allTagsCache = null, allTagsLoading = null, cmapCache = null;
+let rowsVisible = true;
+const modalStack = [];
+
+// ── tárolás (csak az eszközön) ──────────────────────────────────────────────────
+const lsGet = (k, d = '') => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* nincs tárhely */ } };
+const lsDel = k => { try { localStorage.removeItem(k); } catch { /* nincs tárhely */ } };
+const getPath = which => lsGet('ck_path_' + which, '') || DEFAULT_PATHS[which];
+const rootDir = () => dirOf(getPath('hr'));
+const cereDir = () => rootDir() + '/Csere';
+const mentesDir = () => rootDir() + '/Mentes';
+
+// AI bizonytalansági határ (%): ez alatt „bizonytalan” a közös javaslat
+const parsePct = v => { const t = String(v ?? '').trim(); if (t === '') return null; const n = Number(t.replace(',', '.')); return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : null; };
+let aiLimit = parsePct(lsGet('ck_ai_limit', '')) ?? 70;
+
+// ── segédek ─────────────────────────────────────────────────────────────────────
+function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+let toastTimer;
+function toast(msg, ms = 2500) {
+  const el = $('toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+const fmt = n => Number(n || 0).toLocaleString('hu-HU');
+const pad = n => String(n).padStart(2, '0');
+const dirOf = p => String(p).replace(/\/[^/]*$/, '');
+function dateStr(d = new Date()) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+function tsNow(d = new Date()) { return `${dateStr(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
+const stamp = (d = new Date()) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+function domainOf(url, fallback = '') { try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return fallback; } }
+
+// ── adatbázis-segédek (natív SQLite, névvel azonosított adatbázisok) ───────────
+// Figyelem: a query / queryIds / searchIds paraméterei SZÖVEGKÉNT kötődnek (Android rawQuery) – számmal
+// összehasonlításnál CAST(? AS INTEGER) kell, különben egy kifejezés (pl. COALESCE) szövegként hasonlít.
+async function q(db, sql, params = []) { return (await NATIVE.query({ db, sql, params })).rows || []; }
+async function qVal(db, sql, params = []) { const r = await q(db, sql, params); return r.length ? r[0][0] : null; }
+const run = (db, sql, params = []) => NATIVE.run({ db, sql, params });
+const exec = (db, sql) => NATIVE.exec({ db, sql });
+async function batchAll(db, ops) { for (let i = 0; i < ops.length; i += 1000) await NATIVE.batch({ db, ops: ops.slice(i, i + 1000) }); }
+const parseCsv = s => (s ? s.split(',').map(Number) : []);
+const rid = id => Math.trunc(Number(id));
+async function inTx(db, fn) {
+  await exec(db, 'BEGIN');
+  let r;
+  try { r = await fn(); await exec(db, 'COMMIT'); }
+  catch (e) { try { await exec(db, 'ROLLBACK'); } catch { /* nem végzetes */ } throw e; }
+  return r;
+}
+const rovatCol = (db = act) => (db === 'hr' ? 'source' : 'category');      // a 📁 szűrő mezője: HR-nél a portál, BM/HB-nél a kategória
+const sqlStr = s => "'" + String(s).replace(/'/g, "''") + "'";
+
+// opcionális tag_case_map.json (a BM címketisztító készíti): a Cikkek mappában vagy a megadott mappákban
+async function findCmap(extraDirs = []) {
+  for (const dir of [...extraDirs, rootDir()]) {
+    try {
+      const r = await NATIVE.readText({ path: dir + '/tag_case_map.json' });
+      if (r && r.exists && r.text) {
+        const d = JSON.parse(r.text);
+        if (d && typeof d === 'object' && !Array.isArray(d)) return { cmap: Object.fromEntries(Object.entries(d).map(([k, v]) => [String(k), String(v)])), path: dir + '/tag_case_map.json' };
+      }
+    } catch { /* nincs vagy hibás: alapszabály */ }
+  }
+  return { cmap: {}, path: null };
+}
+async function getCmap() {
+  if (!cmapCache) cmapCache = (await findCmap()).cmap;
+  return cmapCache;
+}
+
+// ── séma ────────────────────────────────────────────────────────────────────────
+async function ensureSchema(db) {
+  const cols = (await q(db, 'PRAGMA table_info(bookmarks)')).map(r => r[1]);
+  if (!cols.length) throw new Error('nincs „bookmarks” tábla – ez nem a Cikkek felépítésű fájl');
+  if (!cols.includes('uid') || !cols.includes('decision')) throw new Error('még a régi felépítésű – alakítsd át a DB Kezelővel (🔄 Cikkek átalakítás)');
+  for (const sql of schemaSql('main')) await exec(db, sql);
+  await exec(db, KIMENO_SQL);
+  await exec(db, 'CREATE TABLE IF NOT EXISTS valtozott (uid TEXT PRIMARY KEY)');
+  // a 🧠 Ellenőrzés gyors szűréséhez és rendezéséhez
+  try { await exec(db, 'CREATE INDEX IF NOT EXISTS idx_ck_ai ON bookmarks(decision, ai_decision, ai_score)'); } catch { /* nem kötelező */ }
+  try { await exec(db, 'CREATE INDEX IF NOT EXISTS idx_ck_prot ON bookmarks(protected)'); } catch { /* nem kötelező */ }
+  let kind = '';
+  try { kind = (await qVal(db, "SELECT v FROM meta WHERE k = 'kind'")) || ''; } catch { /* nincs */ }
+  return kind;
+}
+// a felhasználó módosította a cikket: bekerül a következő 📤 Laptopnak fájlba (csak a hr.db-ben számít)
+const markChanged = (db, uid) => (db === 'hr' && uid ? run(db, 'INSERT OR IGNORE INTO valtozott (uid) VALUES (?)', [uid]) : Promise.resolve());
+
+// ── engedély + adatbázisok megnyitása ──────────────────────────────────────────
+async function refreshPerm() {
+  const box = $('perm-box');
+  let granted = false;
+  try {
+    const i = await NATIVE.info();
+    granted = !!i.granted;
+    box.className = 'box ' + (granted ? 'ok' : 'no');
+    box.textContent = granted ? 'Fájlkezelési engedély: megvan ✔' : 'A „Minden fájl kezelése" engedély hiányzik ✘';
+  } catch (e) {
+    box.className = 'box no';
+    box.textContent = 'Az engedély állapota nem kérdezhető le: ' + errText(e);
+  }
+  $('perm-btn').style.display = granted ? 'none' : '';
+  return granted;
+}
+function setDbLabel(txt) { $('db-lbl').textContent = txt; }
+const openDbs = () => Object.keys(DBS).filter(k => DBS[k].open);
+
+async function openOne(which) {
+  const d = DBS[which];
+  d.open = false;
+  try { await NATIVE.closeDb({ db: which }); } catch { /* nem volt nyitva */ }
+  const r = await NATIVE.openDb({ db: which, path: getPath(which) });
+  try { d.kind = await ensureSchema(which); }
+  catch (e) { try { await NATIVE.closeDb({ db: which }); } catch { /* nem végzetes */ } throw e; }
+  d.open = true; d.size = r.size || 0;
+}
+
+async function openAll(quiet) {
+  lastAction = null; allTagsCache = null; allTagsLoading = null; cmapCache = null;
+  const lines = [];
+  if (!(await refreshPerm())) {
+    for (const k of Object.keys(DBS)) DBS[k].open = false;
+    setDbLabel('Nincs fájlkezelési engedély');
+    $('db-status-info').textContent = '';
+    if (!quiet) toast('⚠️ Előbb add meg a fájlkezelési engedélyt', 3500);
+    allIds = []; cur = null; paintDbSwitch(); showEmpty();
+    return false;
+  }
+  const wantHb = lsGet('ck_open_hb') === '1';
+  for (const k of ['hr', 'bm', 'hb']) {
+    if (k === 'hb' && !wantHb) { DBS.hb.open = false; try { await NATIVE.closeDb({ db: 'hb' }); } catch { /* nem volt */ } continue; }
+    try {
+      await openOne(k);
+      lines.push(`${DB_FILES[k]}: ✔ ${(DBS[k].size / 1048576).toFixed(DBS[k].size > 10485760 ? 0 : 1)} MB`);
+    } catch (e) {
+      lines.push(`${DB_FILES[k]}: ✘ ${errText(e)}`);
+      if (!quiet || k !== 'hb') toast(`❌ ${DB_FILES[k]}: ${errText(e)}`, 5000);
+    }
+  }
+  $('db-status-info').innerHTML = lines.map(esc).join('<br>');
+  const open = openDbs();
+  if (!open.length) {
+    setDbLabel('Nincs megnyitott adatbázis');
+    allIds = []; cur = null; paintDbSwitch(); showEmpty();
+    return false;
+  }
+  if (!DBS[act].open) act = open[0];
+  paintDbSwitch();
+  await autoBackup();
+  await setActive(act, true);
+  if (!quiet) toast('✅ Adatbázisok megnyitva');
+  return true;
+}
+
+// ── HR / BM / HB kapcsoló ──────────────────────────────────────────────────────
+function paintDbSwitch() {
+  const b = $('db-switch');
+  b.textContent = DB_NAMES[act];
+  b.className = 'hb sw-' + act;
+  b.disabled = openDbs().length < 2;
+  $('export-btn').style.display = act === 'hr' && DBS.hr.open && DBS.bm.open ? '' : 'none';
+  const d = DBS[act];
+  setDbLabel(d.open ? `${DB_FILES[act]} · ${(d.size / 1048576).toFixed(d.size > 10485760 ? 0 : 1)} MB · ${openDbs().map(k => DB_FILES[k]).join(' + ')}` : 'Nincs megnyitott adatbázis');
+}
+async function setActive(which, keepMode) {
+  if (!DBS[which] || !DBS[which].open) return;
+  if (which !== act) { lastAction = null; clearRovat(); }
+  act = which; lsSet('ck_act', act);
+  paintDbSwitch();
+  if (!keepMode) viewMode = viewMode === 'ai' ? 'all' : viewMode;
+  await setMode(viewMode);
+}
+$('db-switch').onclick = () => {
+  const open = openDbs();
+  if (open.length < 2) return;
+  const next = open[(open.indexOf(act) + 1) % open.length];
+  setActive(next, true).then(() => toast(`${DB_NAMES[next]} – ${DB_FILES[next]}`, 1500));
+};
+
+// ── automatikus mentés (naponta egyszer, a Mentes mappába; fájlonként a legutóbbi 2 marad) ──
+async function backupDb(which, force) {
+  if (!DBS[which].open) return null;
+  const name = which + '_mentes_';
+  const dir = mentesDir();
+  let files = [];
+  try { files = ((await NATIVE.listFiles({ dir })).files || []).filter(n => n.startsWith(name) && /_mentes_\d{8}_\d{4}\.db$/.test(n)).sort(); } catch { /* nincs mappa */ }
+  const today = stamp().slice(0, 8);
+  if (!force && files.some(n => n.slice(name.length, name.length + 8) === today)) return null;
+  let dst = `${dir}/${name}${stamp()}.db`;
+  if (files.includes(dst.replace(/^.*\//, ''))) return null;
+  await NATIVE.copyFile({ src: getPath(which), dst });
+  files.push(dst.replace(/^.*\//, '')); files.sort();
+  for (const n of files.slice(0, Math.max(0, files.length - 2))) { try { await NATIVE.deleteFile({ path: `${dir}/${n}` }); } catch { /* nem végzetes */ } }
+  return dst;
+}
+async function autoBackup() {
+  if (lsGet('ck_autobackup', '1') !== '1') return;
+  for (const k of ['hr', 'bm']) {
+    try { await backupDb(k, false); } catch (e) { toast(`⚠️ Automatikus mentés (${DB_FILES[k]}): ${errText(e)}`, 4000); }
+  }
+}
+
+// ── modálok + Android vissza gomb ──────────────────────────────────────────────
+function showModal(id) {
+  if (!modalStack.includes(id)) modalStack.push(id);
+  $(id).classList.add('show');
+}
+function closeModal(id) {
+  $(id).classList.remove('show');
+  const i = modalStack.indexOf(id); if (i >= 0) modalStack.splice(i, 1);
+}
+document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => closeModal(b.dataset.close)));
+document.querySelectorAll('.modal-overlay').forEach(o => o.addEventListener('click', e => { if (e.target === o) closeModal(o.id); }));
+
+let lastBack = 0;
+function handleBack() {
+  if (modalStack.length) { closeModal(modalStack[modalStack.length - 1]); return; }
+  const now = Date.now();
+  if (now - lastBack < 2000) { try { CapApp.exitApp(); } catch { /* böngészőben nincs */ } return; }
+  lastBack = now; toast('Nyomd meg még egyszer a kilépéshez', 2000);
+}
+window.__ckBack = handleBack;
+try { CapApp.addListener('backButton', handleBack); } catch { /* böngészőben nincs Vissza gomb */ }
+
+// ── billentyűzet: a mezők ne kerüljenek a billentyűzet mögé ────────────────────
+function fitKeyboard() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+  document.documentElement.style.setProperty('--kb', kb > 80 ? kb + 'px' : '0px');
+  if (kb > 80 && document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) {
+    setTimeout(() => { try { document.activeElement.scrollIntoView({ block: 'nearest' }); } catch { /* nem végzetes */ } }, 60);
+  }
+}
+if (window.visualViewport) { window.visualViewport.addEventListener('resize', fitKeyboard); window.visualViewport.addEventListener('scroll', fitKeyboard); }
+
+// ── sorok elrejtése, téma ───────────────────────────────────────────────────────
+function applyRows() {
+  $('nav-row').style.display = rowsVisible ? '' : 'none';
+  $('mode-row').style.display = rowsVisible ? '' : 'none';
+  $('toggle-rows-btn').textContent = rowsVisible ? '▲' : '▼';
+}
+$('toggle-rows-btn').onclick = () => { rowsVisible = !rowsVisible; applyRows(); lsSet('ck_rows_visible', rowsVisible ? '1' : '0'); };
+$('theme-btn').onclick = () => {
+  const light = document.body.classList.toggle('light');
+  $('theme-btn').textContent = light ? '☀️' : '🌙';
+  lsSet('ck_theme', light ? 'light' : 'dark');
+};
+
+// ── színek ──────────────────────────────────────────────────────────────────────
+const COLOR_DEFAULTS = { navIcon: '#9aa0b8', tagChip: '#9aa0b8', domainChip: '#4a9eff', dateChip: '#6b7289', titleColor: '#e8eaf0', urlColor: '#9aa0b8', statsColor: '#9aa0b8' };
+const COLOR_INPUT_MAP = { nav: 'navIcon', tag: 'tagChip', domain: 'domainChip', date: 'dateChip', title: 'titleColor', url: 'urlColor', stats: 'statsColor' };
+const CSS_VARS = { navIcon: '--nav-icon-color', tagChip: '--tag-chip-color', domainChip: '--domain-chip-color', dateChip: '--date-chip-color', titleColor: '--title-color', urlColor: '--url-color', statsColor: '--stats-color' };
+function getStoredColors() {
+  try { return Object.assign({}, COLOR_DEFAULTS, JSON.parse(lsGet('ck_colors', '{}'))); }
+  catch { return { ...COLOR_DEFAULTS }; }
+}
+function applyColors(c) {
+  const r = document.documentElement.style;
+  Object.entries(CSS_VARS).forEach(([k, v]) => r.setProperty(v, c[k] || COLOR_DEFAULTS[k]));
+}
+const HEX = /^#[0-9a-fA-F]{6}$/;
+Object.keys(COLOR_INPUT_MAP).forEach(k => {
+  $('col-' + k).addEventListener('input', () => { const v = $('col-' + k).value.trim(); if (HEX.test(v)) $('prev-' + k).style.background = v; });
+});
+$('color-apply-btn').onclick = () => {
+  const c = {};
+  Object.entries(COLOR_INPUT_MAP).forEach(([k, key]) => { const v = $('col-' + k).value.trim(); c[key] = HEX.test(v) ? v : COLOR_DEFAULTS[key]; });
+  lsSet('ck_colors', JSON.stringify(c)); applyColors(c); toast('🎨 Színek mentve!');
+};
+$('color-reset-btn').onclick = () => {
+  lsDel('ck_colors'); applyColors(COLOR_DEFAULTS);
+  Object.entries(COLOR_INPUT_MAP).forEach(([k, key]) => { $('col-' + k).value = COLOR_DEFAULTS[key]; $('prev-' + k).style.background = COLOR_DEFAULTS[key]; });
+  toast('↩ Alapértelmezett színek visszaállítva');
+};
+
+// ── eltávolítás (végleges törlés, BM-be küldés): „látott” lista + kimenő napló ─────
+// A sorok adatai a hr.db-ben a „kimeno” táblába kerülnek (a következő 📤 Laptopnak fájlig), az azonosítójuk a
+// „latott” listára (így egy csomag vagy összevonás nem hozza vissza őket), aztán törlődnek. Egy tranzakcióban.
+async function removeRows(db, where, params = []) {
+  return inTx(db, async () => {
+    if (db === 'hr') await run(db, `INSERT OR REPLACE INTO kimeno (${DATA_COLS.join(', ')}) SELECT ${DATA_COLS.join(', ')} FROM bookmarks WHERE ${where}`, params);
+    await run(db, `INSERT OR REPLACE INTO latott (uid, url, deleted_at) SELECT uid, COALESCE(url, ''), ? FROM bookmarks WHERE ${where}`, [dateStr(), ...params]);
+    if (db === 'hr') await run(db, `DELETE FROM valtozott WHERE uid IN (SELECT uid FROM bookmarks WHERE ${where})`, params);
+    const r = await run(db, `DELETE FROM bookmarks WHERE ${where}`, params);
+    return r.changes || 0;
+  });
+}
+
+// ── beállítások ────────────────────────────────────────────────────────────────
+const DEL_COND = "decision = 'torolni' AND COALESCE(protected, 0) <> 1";
+const PROT_DEL_COND = "decision = 'torolni' AND protected = 1";
+const AI_BULK_COND = "COALESCE(decision, '') = '' AND COALESCE(protected, 0) <> 1 AND ai_decision = ? AND ai_score >= CAST(? AS INTEGER) AND ai_score <= CAST(? AS INTEGER)";
+
+async function refreshFixCount() {
+  const btn = $('fix-prot-btn');
+  if (!DBS[act].open) { btn.textContent = '🔧 Javítás'; btn.disabled = true; return; }
+  try {
+    const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${PROT_DEL_COND}`);
+    btn.disabled = !n;
+    btn.textContent = n ? `🔧 Javítás (${fmt(n)} cikk)` : '✔ Nincs ilyen cikk';
+  } catch { btn.disabled = true; }
+}
+$('fix-prot-btn').onclick = async () => {
+  if (!DBS[act].open) { toast('⚠️ Nincs megnyitott adatbázis'); return; }
+  try {
+    const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${PROT_DEL_COND}`);
+    if (!n) { toast('Nincs védett és törlésre jelölt cikk'); return; }
+    if (!confirm(`${fmt(n)} cikk védett és egyben törlésre jelölt.\n\nA javítás leveszi róluk a törlés-jelet (a védelem marad). Mehet?`)) return;
+    const now = tsNow();
+    if (act === 'hr') await run(act, `INSERT OR IGNORE INTO valtozott (uid) SELECT uid FROM bookmarks WHERE ${PROT_DEL_COND}`);
+    const r = await run(act, `UPDATE bookmarks SET decision = '', decided_by = '', decided_at = '', updated_at = ? WHERE ${PROT_DEL_COND}`, [now]);
+    lastAction = null;
+    toast(`🔧 Javítva: ${fmt(r.changes)} cikk`, 3500);
+    await loadRecords(); scheduleStats(0); refreshSettingsCounts();
+  } catch (e) { toast('❌ ' + errText(e), 4000); }
+};
+
+async function refreshDeletableCount() {
+  const btn = $('del-all-btn');
+  if (!DBS[act].open) { btn.textContent = '🗑 Saját törlésre jelöltjeim végleges törlése'; btn.disabled = true; return; }
+  try {
+    const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${DEL_COND}`);
+    btn.textContent = `🗑 Saját törlésre jelöltjeim végleges törlése (${fmt(n)})`; btn.disabled = !n;
+  } catch { btn.disabled = false; }
+}
+$('del-all-btn').onclick = async () => {
+  if (!DBS[act].open) { toast('⚠️ Nincs megnyitott adatbázis'); return; }
+  try {
+    const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${DEL_COND}`);
+    if (!n) { toast('Nincs törlésre jelölt cikk'); return; }
+    if (!confirm(`Véglegesen törlöd mind a ${fmt(n)} általad törlésre jelölt cikket a ${DB_FILES[act]}-ből?\n\nA döntéseid (indoklással) a következő 📤 Laptopnak fájlba kerülnek. A cikkek nem vonhatók vissza.`)) return;
+    try { await backupDb(act, true); } catch (e) { if (!confirm(`A biztonsági mentés nem sikerült (${errText(e)}).\nFolytatod mentés nélkül?`)) return; }
+    const k = await removeRows(act, DEL_COND);
+    lastAction = null;
+    toast(`🗑 Véglegesen törölve: ${fmt(k)} cikk`, 3500);
+    await loadRecords(); scheduleStats(0); refreshSettingsCounts();
+  } catch (e) { toast('❌ ' + errText(e), 4000); }
+};
+
+// ── 🤖 AI-javaslatok jóváhagyása %-tól %-ig ────────────────────────────────────
+// 🗑: a jóváhagyott cikkek azonnal véglegesen törlődnek · 📖: olvasni jelet kapnak. Mindkettő „AI döntötte, jóváhagytad”.
+function stepper(id, delta) {
+  const el = $(id);
+  const v = clamp((parsePct(el.value) ?? 0) + delta, 0, 100);
+  el.value = v; el.dispatchEvent(new Event('input'));
+}
+document.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => stepper(b.dataset.step, Number(b.dataset.d))));
+const bulkRange = kind => {
+  let a = parsePct($(`bulk-${kind}-from`).value), b = parsePct($(`bulk-${kind}-to`).value);
+  if (a == null || b == null) return null;
+  if (a > b) [a, b] = [b, a];
+  return [a, b];
+};
+const bulkDec = kind => (kind === 'del' ? 'torolni' : 'olvasni');
+let bulkTok = 0;
+async function refreshBulk(kind) {
+  const tok = ++bulkTok;
+  const btn = $(`bulk-${kind}-run`), r = bulkRange(kind);
+  lsSet(`ck_bulk_${kind}`, JSON.stringify([$(`bulk-${kind}-from`).value, $(`bulk-${kind}-to`).value]));
+  if (!r || !DBS[act].open) { btn.disabled = true; btn.textContent = kind === 'del' ? '🗑 Jóváhagyom és törlöm' : '📖 Jóváhagyom (olvasni)'; return; }
+  try {
+    const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${AI_BULK_COND}`, [bulkDec(kind), r[0], r[1]]);
+    if (tok !== bulkTok && kind === 'del') { /* egy későbbi kérés frissít */ }
+    btn.disabled = !n;
+    btn.textContent = (kind === 'del' ? '🗑 Jóváhagyom és törlöm' : '📖 Jóváhagyom (olvasni)') + ` (${fmt(n)} cikk)`;
+    $(`bulk-${kind}-view`).disabled = !n;
+  } catch (e) { btn.disabled = true; btn.textContent = '❌ ' + errText(e); }
+}
+for (const kind of ['del', 'read']) {
+  try { const s = JSON.parse(lsGet(`ck_bulk_${kind}`, 'null')); if (Array.isArray(s)) { $(`bulk-${kind}-from`).value = s[0]; $(`bulk-${kind}-to`).value = s[1]; } } catch { /* alapérték */ }
+  $(`bulk-${kind}-from`).addEventListener('input', () => refreshBulk(kind));
+  $(`bulk-${kind}-to`).addEventListener('input', () => refreshBulk(kind));
+  $(`bulk-${kind}-view`).onclick = async () => {
+    const r = bulkRange(kind); if (!r) return;
+    Object.assign(tflt, { who: 'ai', sug: bulkDec(kind), from: r[0], to: r[1], unsure: false, dec: new Set(), aiRel: 'all', noReason: false, pctSort: true });
+    closeModal('settings-modal-overlay');
+    await setMode('ai');
+    toast(`👁 Szúrópróba: ${kind === 'del' ? '🗑' : '📖'} ${r[0]}–${r[1]}% – ${fmt(allIds.length)} cikk`, 3000);
+  };
+  $(`bulk-${kind}-run`).onclick = async () => {
+    const r = bulkRange(kind); if (!r || !DBS[act].open) return;
+    try {
+      const params = [bulkDec(kind), r[0], r[1]];
+      const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${AI_BULK_COND}`, params);
+      if (!n) { toast('Nincs ilyen cikk'); return; }
+      const what = kind === 'del' ? `VÉGLEGESEN TÖRLÖD azt a ${fmt(n)} cikket, amelyet az AI ${r[0]}–${r[1]}% biztossággal törölni javasol`
+        : `📖 olvasni jelet kap az a ${fmt(n)} cikk, amelyet az AI ${r[0]}–${r[1]}% biztossággal olvasásra javasol`;
+      if (!confirm(`${what}?\n\nCsak a még eldöntetlen, nem védett cikkek. A döntés „AI döntötte, jóváhagytad” jelölést kap.${kind === 'del' ? '\nNem vonható vissza.' : ''}`)) return;
+      if (kind === 'del') { try { await backupDb(act, true); } catch (e) { if (!confirm(`A biztonsági mentés nem sikerült (${errText(e)}).\nFolytatod mentés nélkül?`)) return; } }
+      const now = tsNow(), mark = 'ai_ok:' + Date.now();
+      await inTx(act, async () => {
+        if (act === 'hr') await run(act, `INSERT OR IGNORE INTO valtozott (uid) SELECT uid FROM bookmarks WHERE ${AI_BULK_COND}`, params);
+        await run(act, `UPDATE bookmarks SET decision = ?, decided_by = 'ai_ok', decided_at = ?, updated_at = ? WHERE ${AI_BULK_COND}`, [bulkDec(kind), now, mark, ...params]);
+      });
+      let k = n;
+      if (kind === 'del') k = await removeRows(act, "decided_by = 'ai_ok' AND updated_at = ?", [mark]);
+      await run(act, 'UPDATE bookmarks SET updated_at = ? WHERE updated_at = ?', [now, mark]);
+      if (act === 'hr') await run(act, 'UPDATE kimeno SET updated_at = ? WHERE updated_at = ?', [now, mark]);
+      lastAction = null;
+      toast(kind === 'del' ? `🗑 Jóváhagyva és törölve: ${fmt(k)} cikk` : `📖 Jóváhagyva: ${fmt(k)} cikk olvasásra`, 3500);
+      await loadRecords(); scheduleStats(0); refreshSettingsCounts();
+    } catch (e) { toast('❌ ' + errText(e), 5000); }
+  };
+}
+$('ai-limit-apply').onclick = () => {
+  const v = parsePct($('ai-limit').value);
+  if (v == null) { toast('⚠️ 0 és 100 közötti számot írj', 3000); $('ai-limit').value = aiLimit; return; }
+  aiLimit = v; lsSet('ck_ai_limit', String(v)); $('ai-limit').value = v;
+  toast(`🤖 Bizonytalan: ${v}% alatt`); scheduleStats(0); if (cur) paintCard(cur);
+};
+
+function refreshSettingsCounts() {
+  refreshFixCount(); refreshDeletableCount(); refreshBulk('del'); refreshBulk('read'); refreshCsere();
+}
+async function showSettings() {
+  for (const w of ['hr', 'bm', 'hb']) $('path-' + w).value = getPath(w);
+  $('open-hb').checked = lsGet('ck_open_hb') === '1';
+  $('autobackup').checked = lsGet('ck_autobackup', '1') === '1';
+  const c = getStoredColors();
+  Object.entries(COLOR_INPUT_MAP).forEach(([k, key]) => { $('col-' + k).value = c[key]; $('prev-' + k).style.background = c[key]; });
+  $('btn-lock-sec').value = btnLockMs / 1000;
+  $('ai-limit').value = aiLimit;
+  $('mhtml-result').style.display = 'none';
+  $('csere-result').style.display = 'none';
+  document.querySelectorAll('.act-db').forEach(e => { e.textContent = DB_FILES[act]; });
+  showModal('settings-modal-overlay');
+  await refreshPerm();
+  refreshSettingsCounts();
+  refreshMhtmlSummary();
+}
+$('btn-colors').onclick = showSettings;
+$('perm-btn').onclick = async () => {
+  try { await NATIVE.openSettings(); toast('Kapcsold be az engedélyt, majd lépj vissza ide.', 4000); }
+  catch (e) { toast('A beállítások nem nyithatók meg: ' + errText(e), 4000); }
+};
+$('paths-default-btn').onclick = () => { for (const w of ['hr', 'bm', 'hb']) $('path-' + w).value = DEFAULT_PATHS[w]; };
+$('paths-save-btn').onclick = async () => {
+  for (const w of ['hr', 'bm', 'hb']) {
+    const v = $('path-' + w).value.trim().replace(/\/+$/, '');
+    if (v && v !== DEFAULT_PATHS[w]) lsSet('ck_path_' + w, v); else lsDel('ck_path_' + w);
+  }
+  lsSet('ck_open_hb', $('open-hb').checked ? '1' : '0');
+  if (await openAll(false)) closeModal('settings-modal-overlay');
+};
+$('autobackup').onchange = () => { lsSet('ck_autobackup', $('autobackup').checked ? '1' : '0'); };
+$('backup-now-btn').onclick = async () => {
+  const out = [];
+  for (const k of ['hr', 'bm']) {
+    try { const d = await backupDb(k, true); if (d) out.push(d.replace(/^.*\//, '')); } catch (e) { toast(`❌ ${DB_FILES[k]}: ${errText(e)}`, 5000); }
+  }
+  if (out.length) toast('💾 Mentve: ' + out.join(', '), 4000);
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden && $('settings-modal-overlay').classList.contains('show')) refreshPerm(); });
+
+// ── lista: csak azonosítók ─────────────────────────────────────────────────────
+const MODE_SQL = {
+  all: "COALESCE(decision, '') IN ('', 'olvasni', 'menteni')",
+  prot: 'protected = 1',
+  saved: "decision = 'menteni'",
+  read: "decision = 'olvasni'",
+  del: "decision = 'torolni'",
+};
+const FIELD_COL = () => ({ title: "COALESCE(NULLIF(orig_title, ''), title)", source: rovatCol(), date: 'add_date', url: 'url' });
+function searchFields() {
+  const f = ['title', 'source', 'date', 'url'].filter(k => $('chk-' + k).checked);
+  return f.length ? f : ['title', 'source', 'date', 'url'];
+}
+// 🧠 Ellenőrzés: draft = a szűrőablak vázlata (élő darabszámhoz)
+function aiWhere(draft) {
+  const t = draft || tflt;
+  const where = [], params = [];
+  if (t.who === 'ai') {
+    where.push("COALESCE(decision, '') = ''", "COALESCE(ai_decision, '') <> ''");
+    if (t.sug !== 'all') { where.push('ai_decision = ?'); params.push(t.sug); }
+    const to = t.unsure ? Math.min(t.to, aiLimit - 1) : t.to;
+    if (t.from > 0) { where.push('ai_score >= CAST(? AS INTEGER)'); params.push(t.from); }
+    if (to < 100) { where.push('COALESCE(ai_score, 0) <= CAST(? AS INTEGER)'); params.push(to); }
+  } else {
+    if (t.dec.size) { const l = [...t.dec]; where.push(`decision IN (${l.map(() => '?').join(',')})`); params.push(...l); }
+    else where.push("COALESCE(decision, '') <> ''");
+    if (t.noReason) where.push("TRIM(COALESCE(reason, '')) = ''");
+    if (t.aiRel === 'diff') where.push("COALESCE(ai_decision, '') <> '' AND NOT (ai_decision = decision OR (ai_decision = 'olvasni' AND decision = 'menteni'))");
+    else if (t.aiRel === 'same') where.push("COALESCE(ai_decision, '') <> '' AND (ai_decision = decision OR (ai_decision = 'olvasni' AND decision = 'menteni'))");
+    else if (t.aiRel === 'none') where.push("COALESCE(ai_decision, '') = ''");
+    else if (t.aiRel === 'ai_ok') where.push("decided_by = 'ai_ok'");
+  }
+  return { where, params };
+}
+function baseWhere(withMode = true) {
+  let where = [], params = [];
+  if (withMode) {
+    if (viewMode === 'ai') { const w = aiWhere(); where = w.where; params = w.params; }
+    else where.push(MODE_SQL[viewMode]);
+  }
+  if (flt.sel.size) {
+    const list = [...flt.sel];
+    where.push(`COALESCE(${rovatCol()}, '') ${flt.excl ? 'NOT IN' : 'IN'} (${list.map(() => '?').join(',')})`);
+    params.push(...list);
+  }
+  if (flt.onlyNew && viewMode === 'all') where.push("COALESCE(decision, '') = ''");
+  if (!where.length) where.push('1');
+  return { where, params };
+}
+
+async function loadRecords(focusId) {
+  if (!DBS[act].open) { allIds = []; idx = 0; cur = null; showEmpty(); return; }
+  const tok = ++listTok;
+  $('stat-pos').textContent = '⏳';
+  const { where, params } = baseWhere();
+  const pctOrder = viewMode === 'ai' && tflt.who === 'ai' && tflt.pctSort;
+  const order = pctOrder ? 'ORDER BY COALESCE(ai_score, 0) ASC, id' : sortMode === 'asc' ? 'ORDER BY add_date ASC' : sortMode === 'desc' ? 'ORDER BY add_date DESC' : '';
+  const shuffle = !pctOrder && sortMode === 'random';
+  const text = $('search-input').value.trim();
+  let res;
+  try {
+    if (text.length >= 3) {
+      const fc = FIELD_COL();
+      const cols = searchFields().map(f => fc[f]);
+      res = await NATIVE.searchIds({ db: act, sql: `SELECT id, ${cols.join(', ')} FROM bookmarks WHERE ${where.join(' AND ')} ${order}`, params, needle: text, word: $('chk-word').checked, shuffle });
+    } else {
+      res = await NATIVE.queryIds({ db: act, sql: `SELECT id FROM bookmarks WHERE ${where.join(' AND ')} ${order}`, params, shuffle });
+    }
+  } catch (e) { if (tok === listTok) { allIds = []; toast('❌ ' + errText(e), 4000); } res = null; }
+  if (tok !== listTok) return;
+  allIds = res ? parseCsv(res.csv) : [];
+  idx = 0;
+  if (focusId != null) { const p = allIds.indexOf(Number(focusId)); if (p >= 0) idx = p; }
+  await renderCard();
+}
+
+const REC_COLS = ['id', 'uid', 'url', 'title', 'domain', 'category', 'tags', 'custom_tags', 'note', 'add_date', 'source', 'orig_title', 'pub_date', 'ai_status',
+  'decision', 'protected', 'decided_by', 'decided_at', 'reason', 'ai_decision', 'ai_score', 'ai_reason', 'ai_detail', 'status', 'origin', 'updated_at'];
+async function getRecord(id, db = act) {
+  const rows = await q(db, `SELECT ${REC_COLS.join(', ')} FROM bookmarks WHERE id = ${rid(id)}`);
+  if (!rows.length) return null;
+  const r = {};
+  REC_COLS.forEach((c, i) => { r[c] = rows[0][i] == null ? (c === 'ai_score' ? null : '') : rows[0][i]; });
+  r.protected = r.protected ? 1 : 0;
+  r.db = db;
+  return r;
+}
+
+// ── statisztika ────────────────────────────────────────────────────────────────
+function scheduleStats(ms = 500) { clearTimeout(statsTimer); statsTimer = setTimeout(refreshStats, ms); }
+function fitModeNums() { document.querySelectorAll('#mode-row .mn').forEach(e => e.classList.toggle('long', e.textContent.length >= 7)); }
+async function refreshStats() {
+  if (!DBS[act].open) return;
+  const tok = ++statsTok;
+  try {
+    const rows = await q(act, 'SELECT COALESCE(decision, \'\'), COUNT(*), SUM(CASE WHEN protected = 1 THEN 1 ELSE 0 END) FROM bookmarks GROUP BY 1');
+    let total = 0, prot = 0; const by = {};
+    for (const [d, n, p] of rows) { total += n; prot += (p || 0); by[d] = n; }
+    const ai = await q(act, `SELECT COUNT(*), SUM(CASE WHEN COALESCE(ai_score, 0) < CAST(? AS INTEGER) THEN 1 ELSE 0 END) FROM bookmarks WHERE COALESCE(decision, '') = '' AND COALESCE(ai_decision, '') <> ''`, [aiLimit]);
+    let exp = 0;
+    if (DBS.hr.open) exp = await qVal('hr', "SELECT COUNT(*) FROM bookmarks WHERE decision IN ('menteni', 'olvasni')");
+    if (tok !== statsTok) return;
+    $('stat-total').textContent = fmt(total); $('stat-seen').textContent = fmt(by[''] || 0);
+    $('stat-marked').textContent = fmt(by.menteni || 0); $('stat-read').textContent = fmt(by.olvasni || 0);
+    $('stat-del').textContent = fmt(by.torolni || 0); $('stat-prot').textContent = fmt(prot);
+    const [aiN, aiUnsure] = ai.length ? ai[0] : [0, 0];
+    $('stat-ai').textContent = aiN ? (aiUnsure ? `⚠${fmt(aiUnsure)}` : fmt(aiN)) : '–';
+    $('stat-ai-line').innerHTML = aiN ? `🤖 AI-javaslat eldöntetlen: <b>${fmt(aiN)}</b> · ebből bizonytalan (&lt;${aiLimit}%): <b>${fmt(aiUnsure || 0)}</b>` : '';
+    $('exp-count').textContent = fmt(exp);
+    fitModeNums();
+  } catch { /* a statisztika nem kritikus */ }
+}
+
+// ── megjelenítés ────────────────────────────────────────────────────────────────
+const EMPTY_MSGS = {
+  all: 'Nincs találat.', prot: 'Nincs védett cikk.', saved: 'A 💙 „Menteni" lista üres.',
+  read: 'Az 📖 „Olvasni" lista üres.', del: 'A 🗑 „Törölni" lista üres.',
+  ai: 'Nincs ilyen cikk ezzel a 🧠 szűrővel.',
+};
+const DEC_LABEL = { menteni: '💙 menteni', olvasni: '📖 olvasni', torolni: '🗑 törölni' };
+const BY_LABEL = { en: 'te döntötted', ai_ok: 'AI döntötte, te jóváhagytad', ai: 'AI' };
+
+function showEmpty() {
+  $('card-content').style.display = 'none'; $('empty-state').style.display = 'flex';
+  $('empty-msg').innerHTML = DBS[act].open
+    ? esc(EMPTY_MSGS[viewMode] || 'Nincs találat.') + (viewMode === 'ai' && triFiltActive() ? '<br><br>🧠 Szűrő aktív – a 🧠 gombbal módosítható.' : '') + (fltActive() ? '<br><br>📁 Rovat-szűrő aktív – a 📁 gombbal kapcsolható ki.' : '')
+    : 'Nincs adatbázis megnyitva.<br><br>Koppints a ⚙️ gombra az útvonalakhoz és az engedélyhez.';
+  $('stat-pos').textContent = '–';
+  $('reason-input').value = '';
+  ['act-prot', 'act-read', 'act-save', 'act-del'].forEach(i => $(i).classList.remove('on'));
+  $('act-ai').style.display = 'none';
+  $('btn-reason').style.display = 'none';
+}
+
+async function renderCard() {
+  const tok = ++renderTok;
+  const total = allIds.length;
+  if (!total) { cur = null; showEmpty(); return; }
+  idx = clamp(idx, 0, total - 1);
+  $('stat-pos').textContent = `${idx + 1}/${fmt(total)}`;
+  let rec = null;
+  try { rec = await getRecord(allIds[idx]); } catch (e) { toast('❌ ' + errText(e), 4000); }
+  if (tok !== renderTok) return;
+  if (!rec) { allIds.splice(idx, 1); await renderCard(); return; }
+  cur = rec; paintCard(rec);
+  $('card-area').scrollTop = 0;
+}
+
+// az AI-k külön véleménye (ai_detail): {"openai": {"d": "torolni", "p": 85, "r": "…"}, …} – más alakot is elfogad
+function parseAiDetail(s) {
+  if (!s) return [];
+  let o;
+  try { o = JSON.parse(s); } catch { return []; }
+  const one = (name, v) => {
+    if (!v || typeof v !== 'object') return null;
+    const d = String(v.d ?? v.decision ?? v.dontes ?? '').toLowerCase();
+    const p = Number(v.p ?? v.score ?? v.pct ?? v.szazalek);
+    return { name: AI_NAMES[String(name).toLowerCase()] || String(name), d: d.startsWith('t') ? 'torolni' : d ? 'olvasni' : '', p: Number.isFinite(p) ? Math.round(p) : null, r: String(v.r ?? v.reason ?? v.indoklas ?? '') };
+  };
+  const list = Array.isArray(o) ? o.map((v, i) => one(v.name || v.ai || `AI ${i + 1}`, v)) : Object.entries(o).map(([k, v]) => one(k, v));
+  return list.filter(Boolean);
+}
+const sugIcon = d => (d === 'torolni' ? '<span class="sg del">🗑</span>' : d === 'olvasni' ? '<span class="sg read">📖</span>' : '');
+
+function paintCard(r) {
+  refreshOpenBtn(r);
+  $('card-content').style.display = 'block'; $('empty-state').style.display = 'none';
+  const rov = r.db === 'hr' ? (r.source || r.domain) : (r.category || r.source || r.domain);
+  $('card-domain').textContent = (rov || '–').toUpperCase();
+  $('card-date').textContent = (r.pub_date || r.add_date || '–').slice(0, 10);
+
+  let si = '';
+  if (r.protected) si += '🛡';
+  if (r.decision === 'olvasni') si += (si ? ' ' : '') + '📖';
+  if (r.decision === 'menteni') si += (si ? ' ' : '') + '💙';
+  if (r.decision === 'torolni') si += (si ? ' ' : '') + '🗑';
+  $('card-status-icons').textContent = si;
+
+  const tagsEl = $('card-tags');
+  const tl = String(r.custom_tags || '').split(',').map(t => t.trim()).filter(Boolean);
+  if (tl.length) { tagsEl.innerHTML = tl.map(t => `<span class="tag-chip">${esc(t)}</span>`).join(''); tagsEl.style.display = 'flex'; }
+  else { tagsEl.innerHTML = ''; tagsEl.style.display = 'none'; }
+
+  $('card-title').textContent = r.orig_title || r.title || '(nincs cím)';
+  // AI-tartalom: kategória, összefoglaló, AI-címkék
+  const aiEl = $('card-ai');
+  const aiOk = r.ai_status === 'OK' || (r.db !== 'hr' && (r.note || r.tags));
+  if (aiOk && (r.note || r.category || r.tags)) {
+    const at = String(r.tags || '').split(',').map(t => t.trim()).filter(Boolean);
+    aiEl.innerHTML = (r.category && r.db === 'hr' ? `<div class="ai-cat">📂 ${esc(r.category)}</div>` : '') +
+      (r.note ? `<div class="ai-note">${esc(r.note)}</div>` : '') +
+      (at.length ? `<div class="ai-tags">${at.map(t => `<span class="ai-tag">${esc(t)}</span>`).join('')}</div>` : '');
+    aiEl.style.display = 'block';
+  } else if (r.ai_status && String(r.ai_status).startsWith('HIBA')) {
+    aiEl.innerHTML = `<div class="ai-err">⚠ Nincs AI-összefoglaló: ${esc(String(r.ai_status).slice(5).trim())}</div>`;
+    aiEl.style.display = 'block';
+  } else { aiEl.innerHTML = ''; aiEl.style.display = 'none'; }
+  $('card-url').textContent = r.url ? (r.url.length > 140 ? r.url.slice(0, 140) + '…' : r.url) : '';
+
+  // döntés és AI-javaslat
+  let th = '';
+  if (r.decision) {
+    th += `<div class="tri-box">🧠 Döntés: <b>${esc(DEC_LABEL[r.decision] || r.decision)}</b>${r.decided_by && BY_LABEL[r.decided_by] ? ` <span class="by">(${esc(BY_LABEL[r.decided_by])})</span>` : ''}${r.reason ? '\n💬 ' + esc(r.reason) : ''}</div>`;
+  }
+  if (r.ai_decision) {
+    const det = parseAiDetail(r.ai_detail);
+    const unsure = r.ai_score != null && Number(r.ai_score) < aiLimit;
+    th += `<div class="tri-box ai${unsure ? ' unsure' : ''}">` +
+      det.map(x => `<div class="ai-row">${sugIcon(x.d)} <b>${esc(x.name)}</b> ${x.p != null ? `${x.p}%` : ''}${x.r ? `<div class="ai-why">${esc(x.r)}</div>` : ''}</div>`).join('') +
+      `<div class="ai-row ai-sum">${sugIcon(r.ai_decision)} <b>Közös: ${r.ai_decision === 'torolni' ? 'törölni' : 'olvasni'}</b> ${r.ai_score != null ? `<b class="pct">${esc(r.ai_score)}%</b>` : ''}${unsure ? ` <span class="warn">⚠ bizonytalan (&lt;${aiLimit}%)</span>` : ''}</div>` +
+      (r.ai_reason ? `<div class="ai-why">${esc(r.ai_reason)}</div>` : '') + '</div>';
+  }
+  $('card-tri').innerHTML = th;
+
+  $('reason-input').value = r.reason || '';
+  $('act-prot').classList.toggle('on', !!r.protected);
+  $('act-read').classList.toggle('on', r.decision === 'olvasni');
+  $('act-save').classList.toggle('on', r.decision === 'menteni');
+  $('act-del').classList.toggle('on', r.decision === 'torolni');
+  const canAccept = !!r.ai_decision && !r.decision && !(r.ai_decision === 'torolni' && r.protected);
+  $('act-ai').style.display = canAccept ? '' : 'none';
+  $('act-ai').innerHTML = canAccept ? `✔${r.ai_decision === 'torolni' ? '🗑' : '📖'}` : '✔';
+  $('btn-reason').style.display = r.decision ? '' : 'none';
+}
+
+// ── navigáció ───────────────────────────────────────────────────────────────────
+function reasonUnsaved() {
+  const v = $('reason-input').value.trim();
+  return !!v && v !== String((cur && cur.reason) || '').trim();
+}
+function warnReason() { if (reasonUnsaved()) toast('💬 Az indoklás nem mentődött (nem döntöttél)', 2500); }
+function goPrev() { if (!allIds.length) return; warnReason(); idx = (idx - 1 + allIds.length) % allIds.length; return renderCard(); }
+function goNext() { if (!allIds.length) return; warnReason(); idx = (idx + 1) % allIds.length; return renderCard(); }
+let txStart = 0, tyStart = 0;
+const cardArea = $('card-area');
+cardArea.addEventListener('touchstart', e => { txStart = e.touches[0].clientX; tyStart = e.touches[0].clientY; }, { passive: true });
+cardArea.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - txStart, dy = e.changedTouches[0].clientY - tyStart;
+  if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 50) { dx < 0 ? goNext() : goPrev(); }
+}, { passive: true });
+window.__ckNav = { goPrev, goNext };
+
+// ── rendezés: ⬇/⬆ dátum + véletlen ─────────────────────────────────────────────
+function paintSortButtons() {
+  const b = $('btn-sort');
+  b.textContent = sortMode === 'asc' ? '⬆' : '⬇';
+  b.title = sortMode === 'asc' ? 'Dátum szerint: a legrégebbi elöl' : 'Dátum szerint: a legújabb elöl';
+  b.className = 'nb' + (sortMode === 'random' ? '' : ' on');
+  $('btn-shuffle').className = 'nb' + (sortMode === 'random' ? ' on' : '');
+}
+$('btn-sort').onclick = () => {
+  sortMode = sortMode === 'desc' ? 'asc' : 'desc';
+  lsSet('ck_sort', sortMode); paintSortButtons(); loadRecords();
+  toast((sortMode === 'desc' ? '⬇ Dátum szerint: a legújabb elöl' : '⬆ Dátum szerint: a legrégebbi elöl') + (viewMode === 'ai' && tflt.who === 'ai' && tflt.pctSort ? ' (a 🧠 listában a % szerinti sorrend az erősebb)' : ''));
+};
+$('btn-shuffle').onclick = () => { sortMode = 'random'; lsSet('ck_sort', sortMode); paintSortButtons(); loadRecords(); toast('🔀 Összekeverve!'); };
+
+// ── módok ───────────────────────────────────────────────────────────────────────
+const modeBtnMap = { ai: 'btn-mode-ai', prot: 'btn-mode-prot', saved: 'btn-mode-saved', read: 'btn-mode-read', del: 'btn-mode-del', all: 'btn-mode-all' };
+const modeCls = { ai: 'on-green', prot: 'on-purple', saved: 'on', read: 'on-amber', del: 'on-red', all: 'on' };
+function paintAiMode() {
+  const on = viewMode === 'ai';
+  document.body.classList.toggle('ai-mode', on);
+  $('btn-mode-ai').classList.toggle('filt', on && triFiltActive());
+}
+function setMode(mode, focusId) {
+  if (mode !== viewMode) lastAction = null;
+  viewMode = mode;
+  Object.keys(modeBtnMap).forEach(m => { const b = $(modeBtnMap[m]); b.className = 'nb mb'; if (m === mode) b.classList.add(modeCls[m]); });
+  paintAiMode();
+  idx = 0; scheduleStats(300); return loadRecords(focusId);
+}
+Object.entries(modeBtnMap).forEach(([m, id]) => { if (m !== 'ai') $(id).onclick = () => setMode(m); });
+
+// ── rovat szűrő ─────────────────────────────────────────────────────────────────
+let rovatRows = [], rovatDraft = new Set(), rovatSortAz = lsGet('ck_rovat_sort') === 'az';
+function paintRovatBtn() {
+  const b = $('btn-rovat'), n = flt.sel.size;
+  b.textContent = '📁' + (n ? n : (flt.onlyNew ? '●' : ''));
+  b.className = 'nb' + (!fltActive() ? '' : flt.excl && n ? ' on-amber' : ' on');
+}
+function clearRovat() { flt.sel.clear(); flt.excl = false; flt.onlyNew = false; paintRovatBtn(); }
+function rovatLabel(src) { return src === '' ? '(nincs rovat)' : src; }
+function renderRovatList() {
+  const needle = $('rovat-search').value.trim().toLocaleLowerCase('hu');
+  const rows = rovatRows.filter(r => !needle || rovatLabel(r.src).toLocaleLowerCase('hu').includes(needle));
+  rows.sort(rovatSortAz ? (a, b) => rovatLabel(a.src).localeCompare(rovatLabel(b.src), 'hu') : (a, b) => b.n - a.n);
+  const showNew = viewMode === 'all';
+  $('rovat-list').innerHTML = rows.length ? rows.map(r =>
+    `<div class="rovat-item${rovatDraft.has(r.src) ? ' on' : ''}" data-r="${esc(r.src)}">` +
+      `<span class="rv-box"><input type="checkbox" class="rv-chk"${rovatDraft.has(r.src) ? ' checked' : ''}></span>` +
+      `<span class="rv-name">${esc(rovatLabel(r.src))}</span>` +
+      `<span class="rovat-count">${fmt(r.n)}${showNew ? ` · 🟢${fmt(r.fresh)}` : ''}</span></div>`).join('')
+    : '<div class="rovat-item"><span>Nincs ilyen rovat.</span></div>';
+  paintRovatSum();
+}
+function paintRovatSum() {
+  const picked = rovatRows.filter(r => rovatDraft.has(r.src));
+  const tot = rovatRows.reduce((s, r) => s + r.n, 0), totNew = rovatRows.reduce((s, r) => s + r.fresh, 0);
+  const sel = picked.reduce((s, r) => s + r.n, 0), selNew = picked.reduce((s, r) => s + r.fresh, 0);
+  const excl = $('rovat-excl').checked, onlyNew = $('rovat-new').checked && viewMode === 'all';
+  const n = rovatDraft.size;
+  const cnt = n ? (excl ? tot - sel : sel) : tot, cntNew = n ? (excl ? totNew - selNew : selNew) : totNew;
+  const shown = onlyNew ? cntNew : cnt;
+  $('rovat-sum').textContent = (n ? `${n} rovat ${excl ? 'kivéve' : 'kijelölve'}` : 'Minden rovat') + ` → ${fmt(shown)} cikk` + (viewMode === 'all' && !onlyNew ? ` (ebből új: ${fmt(cntNew)})` : '');
+  $('rovat-apply').textContent = n ? `✔ Alkalmaz (${n})` : '✔ Alkalmaz';
+  $('rovat-sort-n').className = 'rv-sort' + (rovatSortAz ? '' : ' on');
+  $('rovat-sort-az').className = 'rv-sort' + (rovatSortAz ? ' on' : '');
+}
+$('btn-rovat').onclick = async () => {
+  if (!DBS[act].open) { toast('⚠️ Nincs megnyitott adatbázis'); return; }
+  rovatDraft = new Set(flt.sel);
+  $('rovat-excl').checked = flt.excl; $('rovat-new').checked = flt.onlyNew;
+  $('rovat-new-row').style.display = viewMode === 'all' ? '' : 'none';
+  $('rovat-title').textContent = act === 'hr' ? '📁 Rovat szűrő' : '📁 Kategória szűrő';
+  $('rovat-search').value = '';
+  $('rovat-list').innerHTML = '<div class="rovat-item"><span>Betöltés…</span></div>';
+  $('rovat-sum').textContent = '';
+  showModal('rovat-modal-overlay');
+  try {
+    const w = baseWhere(true);
+    const mw = viewMode === 'ai' ? aiWhere() : { where: [MODE_SQL[viewMode]], params: [] };
+    const rows = await q(act, `SELECT COALESCE(${rovatCol()}, ''), COUNT(*), SUM(CASE WHEN COALESCE(decision, '') = '' THEN 1 ELSE 0 END) FROM bookmarks WHERE ${mw.where.join(' AND ')} GROUP BY 1`, mw.params);
+    void w;
+    rovatRows = rows.map(([src, n, fresh]) => ({ src: String(src), n: n || 0, fresh: fresh || 0 }));
+    renderRovatList();
+  } catch (e) { $('rovat-list').innerHTML = `<div class="rovat-item"><span>❌ ${esc(errText(e))}</span></div>`; }
+};
+async function applyRovat(sel) {
+  flt.sel = new Set(sel); flt.excl = $('rovat-excl').checked; flt.onlyNew = $('rovat-new').checked;
+  closeModal('rovat-modal-overlay');
+  paintRovatBtn();
+  await loadRecords();
+  if (fltActive()) {
+    const names = [...flt.sel].map(rovatLabel);
+    const what = names.length === 0 ? '🟢 csak új' : names.length <= 2 ? names.join(', ') : `${names.length} rovat`;
+    toast(`📁 ${flt.excl && names.length ? 'Kivéve: ' : ''}${what} – ${fmt(allIds.length)} cikk`, 2500);
+  } else toast('📁 Minden rovat', 1800);
+}
+$('rovat-list').addEventListener('click', e => {
+  const it = e.target.closest('.rovat-item'); if (!it || it.dataset.r == null) return;
+  const src = it.dataset.r;
+  if (e.target.closest('.rv-box')) {
+    if (rovatDraft.has(src)) rovatDraft.delete(src); else rovatDraft.add(src);
+    const on = rovatDraft.has(src);
+    it.classList.toggle('on', on); it.querySelector('.rv-chk').checked = on;
+    paintRovatSum();
+  } else applyRovat([src]);
+});
+$('rovat-search').addEventListener('input', renderRovatList);
+$('rovat-excl').addEventListener('change', paintRovatSum);
+$('rovat-new').addEventListener('change', paintRovatSum);
+$('rovat-sort-n').onclick = () => { rovatSortAz = false; lsSet('ck_rovat_sort', 'n'); renderRovatList(); };
+$('rovat-sort-az').onclick = () => { rovatSortAz = true; lsSet('ck_rovat_sort', 'az'); renderRovatList(); };
+$('rovat-apply').onclick = () => applyRovat(rovatDraft);
+$('rovat-clear').onclick = () => { rovatDraft = new Set(); $('rovat-excl').checked = false; $('rovat-new').checked = false; applyRovat([]); };
+
+// ── 🧠 Ellenőrzés: belépés + szűrőablak ────────────────────────────────────────
+const TRI_DECS = ['menteni', 'olvasni', 'torolni'];
+let triSumTok = 0;
+function readTriDraft() {
+  const who = document.querySelector('input[name="tf-who"]:checked');
+  const sug = document.querySelector('input[name="tf-sug"]:checked');
+  const rel = document.querySelector('input[name="tf-ai"]:checked');
+  let from = parsePct($('tf-from').value) ?? 0, to = parsePct($('tf-to').value) ?? 100;
+  if (from > to) [from, to] = [to, from];
+  return {
+    who: who ? who.value : 'ai', sug: sug ? sug.value : 'all', from, to, unsure: $('tf-unsure').checked, pctSort: $('tf-pctsort').checked,
+    dec: new Set(TRI_DECS.filter(k => $('tf-dec-' + k).checked)), aiRel: rel ? rel.value : 'all', noReason: $('tf-noreason').checked,
+  };
+}
+function paintTriWho() {
+  const d = readTriDraft();
+  $('tf-ai-part').style.display = d.who === 'ai' ? '' : 'none';
+  $('tf-mine-part').style.display = d.who === 'ai' ? 'none' : '';
+  $('tf-unsure-lbl').textContent = `⚠ Csak a bizonytalanok (a határ alatt: ${aiLimit}%)`;
+}
+async function paintTriSum() {
+  const tok = ++triSumTok;
+  paintTriWho();
+  const w = aiWhere(readTriDraft());
+  try {
+    const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${w.where.join(' AND ')}`, w.params);
+    if (tok === triSumTok) $('tf-sum').textContent = `Ezzel a szűrővel: ${fmt(n)} cikk (${DB_FILES[act]})` + (flt.sel.size ? ' – a 📁 rovat-szűrő még szűkít' : '');
+  } catch (e) { if (tok === triSumTok) $('tf-sum').textContent = '❌ ' + errText(e); }
+}
+function openTriFilter() {
+  document.querySelectorAll('input[name="tf-who"]').forEach(r => { r.checked = r.value === tflt.who; });
+  document.querySelectorAll('input[name="tf-sug"]').forEach(r => { r.checked = r.value === tflt.sug; });
+  document.querySelectorAll('input[name="tf-ai"]').forEach(r => { r.checked = r.value === tflt.aiRel; });
+  $('tf-from').value = tflt.from; $('tf-to').value = tflt.to;
+  $('tf-unsure').checked = tflt.unsure; $('tf-pctsort').checked = tflt.pctSort;
+  TRI_DECS.forEach(k => { $('tf-dec-' + k).checked = tflt.dec.has(k); });
+  $('tf-noreason').checked = tflt.noReason;
+  $('tf-sum').textContent = '…';
+  showModal('tri-modal-overlay');
+  paintTriSum();
+}
+document.querySelectorAll('#tri-modal-overlay input').forEach(i => { i.addEventListener('change', paintTriSum); i.addEventListener('input', paintTriSum); });
+async function applyTriFilter(d) {
+  Object.assign(tflt, d);
+  closeModal('tri-modal-overlay'); paintAiMode();
+  await loadRecords();
+  toast(`🧠 ${fmt(allIds.length)} cikk`, 2000);
+}
+$('tf-apply').onclick = () => applyTriFilter(readTriDraft());
+$('tf-clear').onclick = () => applyTriFilter({ who: 'ai', sug: 'all', from: 0, to: 100, unsure: false, dec: new Set(), aiRel: 'all', noReason: false, pctSort: true });
+$('btn-mode-ai').onclick = () => {
+  if (!DBS[act].open) { toast('⚠️ Nincs megnyitott adatbázis'); return; }
+  if (viewMode !== 'ai') setMode('ai');
+  openTriFilter();
+};
+
+// ── keresés ─────────────────────────────────────────────────────────────────────
+$('search-input').addEventListener('input', () => {
+  const q0 = $('search-input').value;
+  $('search-clear').style.display = q0 ? 'block' : 'none';
+  clearTimeout(searchTimer);
+  const t = q0.trim();
+  if (t.length === 0 || t.length >= 3) searchTimer = setTimeout(() => loadRecords(), 450);
+});
+$('search-clear').onclick = () => { $('search-input').value = ''; $('search-clear').style.display = 'none'; loadRecords(); };
+function paintSearchBtn() {
+  const names = [['chk-title', 'Cím'], ['chk-source', 'Rovat'], ['chk-date', 'Dátum'], ['chk-url', 'URL']];
+  const n = names.filter(([id]) => $(id).checked).map(([, t]) => t);
+  const label = n.length ? n.join(', ') : 'Mind';
+  $('search-fields-btn').textContent = '🔍 ' + (label.length > 14 ? label.slice(0, 14) + '…' : label) + ' ▾';
+}
+function updateSearchBtn() { paintSearchBtn(); if ($('search-input').value.trim().length >= 3) loadRecords(); }
+['chk-title', 'chk-source', 'chk-date', 'chk-url', 'chk-word'].forEach(id => $(id).addEventListener('change', updateSearchBtn));
+$('search-fields-btn').onclick = () => showModal('search-modal-overlay');
+
+// ── műveletek: döntés, védelem, indoklás, AI elfogadása, visszavonás ───────────
+const currentRec = () => (cur && allIds[idx] === cur.id && cur.db === act ? cur : null);
+const snapOf = r => ({ id: r.id, uid: r.uid, db: r.db, decision: r.decision, decided_by: r.decided_by, decided_at: r.decided_at, reason: r.reason, protected: r.protected, updated_at: r.updated_at });
+
+async function saveState(r, upd) {
+  const now = tsNow();
+  const sets = Object.keys(upd).map(k => `${k} = ?`);
+  await run(r.db, `UPDATE bookmarks SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, [...Object.values(upd), now, r.id]);
+  await markChanged(r.db, r.uid);
+}
+
+async function doDecide(decision, by = 'en') {
+  const r = currentRec(); if (!r || busy) return;
+  if (decision === 'torolni' && r.protected) { toast('⚠️ Védett cikk, nem törölhető!'); return; }
+  busy = true;
+  try {
+    const off = r.decision === decision && by === 'en';
+    const reason = $('reason-input').value.trim();
+    lastAction = { type: 'state', snap: snapOf(r) };
+    await saveState(r, off ? { decision: '', decided_by: '', decided_at: '', reason } : { decision, decided_by: by, decided_at: tsNow(), reason });
+    scheduleStats();
+    const labels = { menteni: '💙 Mentésre jelölve', olvasni: '📖 Olvasásra jelölve', torolni: '🗑 Törlésre jelölve' };
+    toast((off ? '↩ Visszaállítva' : labels[decision]) + (reason && !off ? ' + indoklás' : ''), 2000);
+    if (!off) { $('reason-input').value = ''; idx = (idx + 1) % Math.max(1, allIds.length); }
+    await renderCard();
+  } catch (e) { toast('❌ ' + errText(e), 4000); }
+  finally { busy = false; }
+}
+async function doAcceptAi() {
+  const r = currentRec(); if (!r || !r.ai_decision || r.decision) return;
+  await doDecide(r.ai_decision, 'en');                       // egyesével megnézve: a te döntésed
+}
+async function doProtect() {
+  const r = currentRec(); if (!r || busy) return;
+  if (!r.protected && r.decision === 'torolni') { toast('⚠️ Törlésre jelölt cikk nem védhető – előbb állítsd vissza', 3500); return; }
+  busy = true;
+  try {
+    lastAction = { type: 'state', snap: snapOf(r) };
+    await saveState(r, { protected: r.protected ? 0 : 1 });
+    scheduleStats();
+    toast(r.protected ? '🛡 Védelem levéve' : '🛡 Védelem beállítva', 2000);
+    await renderCard();
+  } catch (e) { toast('❌ ' + errText(e), 4000); }
+  finally { busy = false; }
+}
+async function doSaveReason() {
+  const r = currentRec(); if (!r || busy) return;
+  busy = true;
+  try {
+    const reason = $('reason-input').value.trim();
+    if (reason === String(r.reason || '').trim()) { toast('Az indoklás nem változott', 1500); return; }
+    lastAction = { type: 'state', snap: snapOf(r) };
+    await saveState(r, { reason });
+    toast(reason ? '💾 Indoklás mentve' : '💾 Indoklás törölve', 1800);
+    if (viewMode === 'ai' && tflt.who === 'mine' && tflt.noReason && reason) {
+      allIds.splice(idx, 1);
+      if (!allIds.length) { cur = null; showEmpty(); return; }
+      if (idx >= allIds.length) idx = 0;
+    } else idx = (idx + 1) % allIds.length;
+    await renderCard();
+  } catch (e) { toast('❌ ' + errText(e), 4000); }
+  finally { busy = false; }
+}
+async function doUndo() {
+  if (!lastAction) { toast('Nincs visszavonható művelet'); return; }
+  if (busy) return;
+  busy = true;
+  const s = lastAction.snap;
+  try {
+    if (s.db !== act || !DBS[s.db].open) { toast('A visszavonás csak ugyanabban az adatbázisban működik'); return; }
+    await run(s.db, 'UPDATE bookmarks SET decision = ?, decided_by = ?, decided_at = ?, reason = ?, protected = ?, updated_at = ? WHERE id = ?',
+      [s.decision, s.decided_by, s.decided_at, s.reason, s.protected ? 1 : 0, s.updated_at, s.id]);
+    lastAction = null; scheduleStats(); toast('↩ Visszavonva');
+    let p = allIds.indexOf(s.id);
+    if (p < 0) { allIds.splice(idx, 0, s.id); p = idx; }
+    idx = p; await renderCard();
+  } catch (e) { toast('❌ ' + errText(e), 4000); }
+  finally { busy = false; }
+}
+// Véletlen dupla érintés ellen: ugyanaz a gomb a végrehajtás után csak btnLockMs elteltével nyomható újra. 0 = ki.
+const BTN_LOCK_DEFAULT = 2;
+const parseLock = v => { const t = String(v ?? '').trim().replace(',', '.'); if (t === '') return null; const n = Number(t); return Number.isFinite(n) && n >= 0 && n <= 10 ? Math.round(n * 10) / 10 : null; };
+let btnLockMs = (parseLock(lsGet('ck_btn_lock', '')) ?? BTN_LOCK_DEFAULT) * 1000;
+const lockAt = {};
+function guardBtn(id, fn) {
+  const el = $(id);
+  el.onclick = async () => {
+    if (btnLockMs > 0 && Date.now() - (lockAt[id] ?? -1e9) < btnLockMs) return;
+    const acts = !busy && !!currentRec();
+    try { await fn(); }
+    finally {
+      if (acts && btnLockMs > 0) {
+        lockAt[id] = Date.now(); el.classList.add('cool');
+        setTimeout(() => el.classList.remove('cool'), btnLockMs);
+      }
+    }
+  };
+}
+guardBtn('act-prot', doProtect);
+guardBtn('act-read', () => doDecide('olvasni'));
+guardBtn('act-save', () => doDecide('menteni'));
+guardBtn('act-del', () => doDecide('torolni'));
+guardBtn('act-ai', doAcceptAi);
+$('btn-reason').onclick = doSaveReason;
+$('btn-lock-apply').onclick = () => {
+  const v = parseLock($('btn-lock-sec').value);
+  if (v == null) { toast('⚠️ 0 és 10 közötti számot írj (másodperc)', 3000); $('btn-lock-sec').value = btnLockMs / 1000; return; }
+  btnLockMs = v * 1000; lsSet('ck_btn_lock', String(v)); $('btn-lock-sec').value = v;
+  toast(v > 0 ? `🛡 Ugyanaz a gomb ${v} mp után nyomható újra` : '🛡 A védelem ki van kapcsolva');
+};
+$('btn-undo').onclick = doUndo;
+
+// ── MHTML: offline mentett cikkek ─────────────────────────────────────────────
+// A fájlnévben a cikk azonosítója van (…_idHR<uid>_domain.mhtml): a Vivaldi MHTML Mentő ugyanazt adja.
+async function findOffline(uids) {
+  const ids = [...new Set(uids.map(mhtmlIdOfUid))];
+  try {
+    const r = await NATIVE.findMhtml({ dir: getPath('mhtml'), ids });
+    return (r && r.found) || {};
+  } catch { return {}; }
+}
+let openTok = 0;
+async function refreshOpenBtn(r) {
+  const t = ++openTok, b = $('act-open');
+  b.textContent = '🌐'; b.title = 'Megnyitás a böngészőben'; b.classList.remove('offline');
+  if (!r || !r.uid) return;
+  const f = await findOffline([r.uid]);
+  if (t !== openTok || !f[mhtmlIdOfUid(r.uid)]) return;
+  b.textContent = '📄'; b.title = 'Rövid nyomás: offline (MHTML) · hosszú nyomás: web'; b.classList.add('offline');
+}
+// rövid nyomás: offline fájl (ha van), különben a böngésző · hosszú nyomás: mindig a web
+let pressTimer = null, longPressed = false;
+$('act-open').addEventListener('pointerdown', () => {
+  longPressed = false; clearTimeout(pressTimer);
+  pressTimer = setTimeout(async () => {
+    longPressed = true;
+    const r = currentRec();
+    if (r && r.url) { try { await NATIVE.openUrl({ url: r.url }); } catch (e) { toast('❌ ' + errText(e), 4000); } }
+  }, 600);
+});
+['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('act-open').addEventListener(ev, () => clearTimeout(pressTimer)));
+$('act-open').addEventListener('contextmenu', e => e.preventDefault());
+$('act-open').onclick = async () => {
+  if (longPressed) { longPressed = false; return; }
+  const r = currentRec();
+  if (!r || !r.url) { toast('⚠️ Nincs webcím'); return; }
+  try {
+    const path = (await findOffline([r.uid]))[mhtmlIdOfUid(r.uid)];
+    if (path) {
+      try { await NATIVE.openFile({ path }); return; }
+      catch (e) { toast('⚠️ Az offline fájl nem nyílt meg (' + errText(e) + ') – megnyitom a böngészőben', 4000); }
+    }
+    await NATIVE.openUrl({ url: r.url });
+  } catch (e) { toast('❌ ' + errText(e), 4000); }
+};
+
+// ── 📄 MHTML-lista a Vivaldi MHTML Mentőnek ────────────────────────────────────
+// minden 💙 menteni, 📖 olvasni és 🔒 védett cikk a hr.db-ből és a bm.db-ből. Sor: azonosító|dátum|cím|webcím
+const MHTML_COND = "(decision IN ('menteni', 'olvasni') OR protected = 1) AND COALESCE(url, '') <> ''";
+let mhtmlRows = [], mhtmlHave = {};
+function mhtmlWanted() { return $('mhtml-only-missing').checked ? mhtmlRows.filter(r => !mhtmlHave[r.id]) : mhtmlRows; }
+function paintMhtmlSummary() {
+  const miss = mhtmlRows.filter(r => !mhtmlHave[r.id]).length;
+  const n = mhtmlWanted().length;
+  $('mhtml-summary').innerHTML = `💙📖🛡 cikk összesen (HR + BM): <b>${fmt(mhtmlRows.length)}</b> · offline már megvan: <b>${fmt(mhtmlRows.length - miss)}</b> · még nincs: <b>${fmt(miss)}</b><br>A listába kerül: <b>${fmt(n)}</b> cikk`;
+  $('mhtml-list-btn').disabled = !n;
+}
+async function refreshMhtmlSummary() {
+  $('path-mhtml').value = getPath('mhtml');
+  const dbs = ['hr', 'bm'].filter(k => DBS[k].open);
+  if (!dbs.length) { $('mhtml-summary').textContent = 'Nincs megnyitott adatbázis'; $('mhtml-list-btn').disabled = true; return; }
+  $('mhtml-summary').textContent = 'Számolás…';
+  try {
+    const seen = new Set(); mhtmlRows = [];
+    for (const db of dbs) {
+      const rows = await q(db, `SELECT uid, url, COALESCE(NULLIF(orig_title, ''), title), COALESCE(NULLIF(pub_date, ''), add_date) FROM bookmarks WHERE ${MHTML_COND} ORDER BY add_date`);
+      for (const [uid, url, title, date] of rows) {
+        if (seen.has(uid)) continue;
+        seen.add(uid); mhtmlRows.push({ url, title: title || '', date: String(date || '').slice(0, 10), id: mhtmlIdOfUid(uid) });
+      }
+    }
+    const r = await NATIVE.findMhtml({ dir: getPath('mhtml'), ids: mhtmlRows.map(x => x.id), refresh: true }).catch(() => null);
+    mhtmlHave = (r && r.found) || {};
+    paintMhtmlSummary();
+    if (r && r.exists === false) $('mhtml-summary').innerHTML += '<br>⚠️ Az MHTML mappa nem létezik – minden cikk „még nincs mentve"-nek számít.';
+  } catch (e) { $('mhtml-summary').textContent = '❌ ' + errText(e); }
+}
+$('mhtml-only-missing').onchange = paintMhtmlSummary;
+$('mhtml-path-save-btn').onclick = async () => {
+  const v = $('path-mhtml').value.trim().replace(/\/+$/, '');
+  if (v && v !== DEFAULT_PATHS.mhtml) lsSet('ck_path_mhtml', v); else lsDel('ck_path_mhtml');
+  toast('💾 MHTML mappa mentve'); await refreshMhtmlSummary(); refreshOpenBtn(cur);
+};
+$('mhtml-list-btn').onclick = async () => {
+  const rows = mhtmlWanted();
+  if (!rows.length) { toast('Nincs mit kiírni'); return; }
+  const clean = t => String(t).replace(/[|\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const text = rows.map(r => `${r.id}|${r.date}|${clean(r.title)}|${String(r.url).trim()}`).join('\n') + '\n';
+  const path = `${rootDir()}/mhtml_lista_${stamp()}.txt`;
+  try {
+    await NATIVE.writeText({ path, text });
+    const box = $('mhtml-result'); box.style.display = '';
+    box.innerHTML = `✅ Kiírva: <b>${fmt(rows.length)}</b> cikk<br><span class="mono">${esc(path)}</span><br>Töltsd be a Vivaldi MHTML Mentő bővítményben.`;
+    toast(`📄 Lista kiírva (${fmt(rows.length)} cikk)`, 3500);
+  } catch (e) { toast('❌ ' + errText(e), 5000); }
+};
+
+// ── 📦 Csere a laptoppal ───────────────────────────────────────────────────────
+// 📥 Telefonra: a Triage csomagjai (Csere/telefonra_….db) – új cikkek és AI-javaslatok. A te döntéseidet nem írják felül.
+// 📤 Laptopnak: a legutóbbi óta hozott döntéseid (és a véglegesen törölt / BM-be küldött cikkek adatai) egy kis fájlban.
+const PKG_RE = /^telefonra_[0-9_]+\.db$/;
+const AI_FIELDS = ['ai_decision', 'ai_score', 'ai_reason', 'ai_detail'];
+const CONTENT_FIELDS = ['category', 'tags', 'note', 'orig_title', 'pub_date', 'ai_status', 'ai_date', 'source', 'title', 'domain'];
+async function listPackages() {
+  try { return ((await NATIVE.listFiles({ dir: cereDir() })).files || []).filter(n => PKG_RE.test(n)).sort(); } catch { return []; }
+}
+async function refreshCsere() {
+  const inBtn = $('csere-in-btn'), outBtn = $('csere-out-btn');
+  if (!DBS.hr.open) { inBtn.disabled = true; outBtn.disabled = true; $('csere-info').textContent = 'A hr.db nincs megnyitva.'; return; }
+  try {
+    const pk = await listPackages();
+    inBtn.disabled = !pk.length;
+    inBtn.textContent = pk.length ? `📥 Telefonra csomag beolvasása (${pk.length} fájl)` : '📥 Nincs új csomag a Csere mappában';
+    const ch = await qVal('hr', 'SELECT COUNT(*) FROM valtozott');
+    const gone = await qVal('hr', 'SELECT COUNT(*) FROM kimeno');
+    outBtn.disabled = !(ch + gone);
+    outBtn.textContent = `📤 Laptopnak fájl készítése (${fmt(ch + gone)} cikk)`;
+    const last = await qVal('hr', "SELECT v FROM meta WHERE k = 'last_export'");
+    $('csere-info').innerHTML = `Mappa: <span class="mono">${esc(cereDir())}</span><br>Módosított cikk: <b>${fmt(ch)}</b> · véglegesen törölt / BM-be küldött: <b>${fmt(gone)}</b>` + (last ? `<br>Legutóbbi 📤: ${esc(last)}` : '');
+  } catch (e) { $('csere-info').textContent = '❌ ' + errText(e); }
+}
+async function importPackage(name, log) {
+  const path = `${cereDir()}/${name}`;
+  try { await exec('hr', 'DETACH DATABASE pk'); } catch { /* nincs csatolva */ }
+  await exec('hr', `ATTACH DATABASE ${sqlStr(path)} AS pk`);
+  try {
+    const cols = (await q('hr', 'PRAGMA pk.table_info(bookmarks)')).map(r => r[1]);
+    if (!cols.includes('uid')) throw new Error('ez nem Cikkek-csomag (nincs uid oszlop)');
+    const has = c => cols.includes(c);
+    const sel = DATA_COLS.map(c => (has(c) ? `x.${c}` : (c === 'ai_score' ? 'NULL' : "''")));
+    const total = await qVal('hr', 'SELECT COUNT(*) FROM pk.bookmarks');
+    return await inTx('hr', async () => {
+      const NOT_HERE = 'NOT EXISTS (SELECT 1 FROM main.bookmarks m WHERE m.uid = x.uid) AND NOT EXISTS (SELECT 1 FROM main.latott l WHERE l.uid = x.uid) AND NOT EXISTS (SELECT 1 FROM main.kimeno k WHERE k.uid = x.uid)';
+      const skipped = await qVal('hr', 'SELECT COUNT(*) FROM pk.bookmarks x WHERE NOT EXISTS (SELECT 1 FROM main.bookmarks m WHERE m.uid = x.uid) AND (EXISTS (SELECT 1 FROM main.latott l WHERE l.uid = x.uid) OR EXISTS (SELECT 1 FROM main.kimeno k WHERE k.uid = x.uid))');
+      const n0 = await qVal('hr', 'SELECT COUNT(*) FROM main.bookmarks');
+      // új cikkek: a laptop döntés-mezői nem jönnek át (a döntés a tiéd, itt a telefonon)
+      const insCols = DATA_COLS.filter(c => !['decision', 'decided_by', 'decided_at', 'reason', 'sent_at'].includes(c));
+      await run('hr', `INSERT INTO main.bookmarks (${insCols.join(', ')}) SELECT ${insCols.map(c => sel[DATA_COLS.indexOf(c)]).join(', ')} FROM pk.bookmarks x WHERE ${NOT_HERE}`);
+      const added = (await qVal('hr', 'SELECT COUNT(*) FROM main.bookmarks')) - n0;
+      // meglévő cikkek: csak az AI-javaslat és az AI-tartalom frissül (üres értékkel nem írja felül)
+      const upd = [...AI_FIELDS, ...CONTENT_FIELDS].filter(has);
+      let updated = 0;
+      if (upd.length) {
+        const sets = upd.map(c => (c === 'ai_score'
+          ? `${c} = COALESCE((SELECT x.${c} FROM pk.bookmarks x WHERE x.uid = bookmarks.uid), ${c})`
+          : `${c} = COALESCE(NULLIF((SELECT x.${c} FROM pk.bookmarks x WHERE x.uid = bookmarks.uid), ''), ${c})`));
+        const diff = upd.map(c => `COALESCE(x.${c}, '') <> '' AND COALESCE(x.${c}, '') <> COALESCE(bookmarks.${c}, '')`).join(' OR ');
+        const r = await run('hr', `UPDATE main.bookmarks SET ${sets.join(', ')} WHERE uid IN (SELECT x.uid FROM pk.bookmarks x WHERE x.uid = bookmarks.uid AND (${diff}))`);
+        updated = r.changes || 0;
+      }
+      log(`${name}: ${fmt(total)} cikk → új: ${fmt(added)} · AI-adat frissült: ${fmt(updated)}${skipped ? ` · már eltávolított (kimaradt): ${fmt(skipped)}` : ''}`);
+      return { added, updated };
+    });
+  } finally {
+    try { await exec('hr', 'DETACH DATABASE pk'); } catch { /* nem végzetes */ }
+  }
+}
+$('csere-in-btn').onclick = async () => {
+  const box = $('csere-result'); const lines = [];
+  const log = t => { lines.push(t); box.textContent = lines.join('\n'); };
+  box.className = 'box'; box.style.display = ''; box.textContent = 'Beolvasás…';
+  $('csere-in-btn').disabled = true;
+  let fails = 0, add = 0;
+  try {
+    for (const name of await listPackages()) {
+      try {
+        const r = await importPackage(name, log);
+        add += r.added;
+        try { await NATIVE.moveFile({ src: `${cereDir()}/${name}`, dst: `${cereDir()}/beolvasva/${name}` }); }
+        catch (e) { log(`  ⚠️ a fájl nem került át a „beolvasva” mappába (${errText(e)}) – töröld vagy helyezd át kézzel, különben újra beolvassa`); }
+      } catch (e) { fails++; log(`${name}: ❌ ${errText(e)} – semmi nem változott`); }
+    }
+    box.className = 'box ' + (fails ? 'no' : 'ok');
+    toast(fails ? '⚠️ A beolvasás hibával végzett' : `📥 Kész – ${fmt(add)} új cikk`, 3500);
+  } finally {
+    allTagsCache = null;
+    await loadRecords(); scheduleStats(0); refreshCsere();
+  }
+};
+$('csere-out-btn').onclick = async () => {
+  const box = $('csere-result');
+  box.className = 'box'; box.style.display = ''; box.textContent = 'Készül…';
+  $('csere-out-btn').disabled = true;
+  const name = `laptopnak_${stamp()}.db`, path = `${cereDir()}/${name}`;
+  try {
+    const ex = await NATIVE.checkPath({ path });
+    if (ex.exists) throw new Error('Ilyen nevű fájl már van (egy percen belül másodszor?) – várj egy percet');
+    await NATIVE.writeText({ path: `${cereDir()}/.cikkek`, text: '' }).catch(() => null);      // a mappa létrehozása
+    try { await exec('hr', 'DETACH DATABASE kim'); } catch { /* nincs csatolva */ }
+    await exec('hr', `ATTACH DATABASE ${sqlStr(path)} AS kim`);
+    let n = 0;
+    try {
+      for (const sql of schemaSql('kim')) await exec('hr', sql);
+      await run('hr', 'INSERT OR REPLACE INTO kim.meta (k, v) VALUES (?, ?), (?, ?), (?, ?), (?, ?)',
+        ['schema_version', String(SCHEMA_VERSION), 'kind', 'laptopnak', 'created', tsNow(), 'forras', 'Cikkek ' + VERSION]);
+      await run('hr', `INSERT OR REPLACE INTO kim.bookmarks (${DATA_COLS.join(', ')}) SELECT ${DATA_COLS.join(', ')} FROM main.kimeno`);
+      await run('hr', `INSERT OR REPLACE INTO kim.bookmarks (${DATA_COLS.join(', ')}) SELECT ${DATA_COLS.join(', ')} FROM main.bookmarks WHERE uid IN (SELECT uid FROM main.valtozott)`);
+      await run('hr', 'INSERT OR REPLACE INTO kim.latott (uid, url, deleted_at) SELECT uid, url, deleted_at FROM main.latott');
+      n = await qVal('hr', 'SELECT COUNT(*) FROM kim.bookmarks');
+    } finally {
+      try { await exec('hr', 'DETACH DATABASE kim'); } catch { /* nem végzetes */ }
+    }
+    await inTx('hr', async () => {
+      await run('hr', 'DELETE FROM kimeno');
+      await run('hr', 'DELETE FROM valtozott');
+      await run('hr', "INSERT OR REPLACE INTO meta (k, v) VALUES ('last_export', ?)", [tsNow()]);
+    });
+    box.className = 'box ok';
+    box.innerHTML = `✅ Kész: <b>${fmt(n)}</b> cikk<br><span class="mono">${esc(path)}</span><br>Másold a laptopra, és olvasd be a Triage-ben (📥 Telefonról).`;
+    toast(`📤 Laptopnak: ${fmt(n)} cikk`, 3500);
+  } catch (e) {
+    box.className = 'box no'; box.textContent = '❌ ' + errText(e) + '\nA telefon adatai nem változtak.';
+    try { await NATIVE.deleteFile({ path }); } catch { /* nem jött létre */ }
+  } finally { refreshCsere(); }
+};
+
+// ── címkék ──────────────────────────────────────────────────────────────────────
+let allTagCounts = new Map();
+async function loadAllTags() {
+  if (allTagsCache) return allTagsCache;
+  if (!allTagsLoading) {
+    allTagsLoading = (async () => {
+      const cnt = new Map();
+      const add = rows => { for (const [t] of rows) { if (!t) continue; for (let tag of String(t).split(',')) { tag = tag.trim(); if (!tag) continue; const k = tag.toLowerCase(); const e = cnt.get(k); if (e) e[1]++; else cnt.set(k, [tag, 1]); } } };
+      for (const db of openDbs()) {
+        try { add(await q(db, "SELECT custom_tags FROM bookmarks WHERE COALESCE(custom_tags, '') <> ''")); } catch { /* nem végzetes */ }
+      }
+      allTagCounts = cnt;
+      allTagsCache = [...cnt.values()].map(e => e[0]).sort((a, b) => a.localeCompare(b, 'hu'));
+      return allTagsCache;
+    })().finally(() => { allTagsLoading = null; });
+  }
+  return allTagsLoading;
+}
+function rankTags(qs) {
+  const exact = [], sStart = [], sCont = [], mStart = [], mCont = [];
+  for (const [k, e] of allTagCounts) {
+    if (k === qs) { exact.push(e); continue; }
+    const single = !/\s/.test(k);
+    if (k.startsWith(qs)) (single ? sStart : mStart).push(e);
+    else if (k.includes(qs)) (single ? sCont : mCont).push(e);
+  }
+  const cmp = (a, b) => b[1] - a[1] || a[0].toLowerCase().localeCompare(b[0].toLowerCase(), 'hu');
+  for (const g of [sStart, sCont, mStart, mCont]) g.sort(cmp);
+  return { exact, hits: [...exact, ...sStart, ...sCont, ...mStart, ...mCont] };
+}
+const SUG_LIMIT = 40;
+let sugTok = 0;
+const lastFrag = v => v.slice(v.lastIndexOf(',') + 1).trim();
+async function updateTagSuggest() {
+  const tok = ++sugTok;
+  const box = $('tags-suggest'), info = $('tags-suggest-info');
+  const frag = lastFrag($('tags-new-input').value);
+  if (frag.length < 3) { box.innerHTML = ''; info.style.display = 'none'; return; }
+  info.style.display = ''; if (!allTagsCache) info.textContent = 'Címkék betöltése…';
+  try { await loadAllTags(); } catch (e) { info.textContent = '❌ ' + errText(e); return; }
+  const cmap = await getCmap().catch(() => null);
+  if (tok !== sugTok) return;
+  const qs = frag.toLowerCase();
+  const { exact, hits } = rankTags(qs);
+  const have = new Set($('tags-new-input').value.split(',').slice(0, -1).map(t => t.trim().toLowerCase()));
+  const list = hits.map(e => e[0]).filter(t => !have.has(t.toLowerCase()));
+  const newForm = normalizeTags(frag, cmap);
+  const showNew = newForm && !exact.length && !have.has(newForm.toLowerCase());
+  box.innerHTML = list.slice(0, SUG_LIMIT).map(t => `<span class="top-tag" data-tag="${esc(t)}">${esc(t)}</span>`).join('') +
+    (showNew ? `<span class="top-tag new-tag" data-new="1" data-tag="${esc(newForm)}">➕ új: ${esc(newForm)}</span>` : '');
+  info.textContent = list.length
+    ? `${fmt(list.length)} javaslat${list.length > SUG_LIMIT ? ` (az első ${SUG_LIMIT} látszik – írj még be karaktert)` : ''} – koppints a beillesztéshez:`
+    : (showNew ? 'Nincs ilyen címke – újként felvehető:' : 'Nincs több javaslat.');
+}
+$('tags-new-input').addEventListener('input', updateTagSuggest);
+$('tags-suggest').addEventListener('click', e => {
+  const t = e.target.closest('.top-tag'); if (!t) return;
+  const inp = $('tags-new-input');
+  const parts = inp.value.split(',').map(x => x.trim());
+  parts.pop();
+  if (!parts.some(x => x.toLowerCase() === t.dataset.tag.toLowerCase())) parts.push(t.dataset.tag);
+  inp.value = parts.filter(Boolean).join(', ') + ', ';
+  $('tags-suggest').innerHTML = ''; $('tags-suggest-info').style.display = 'none'; sugTok++;
+  inp.focus();
+});
+$('btn-tag').onclick = () => {
+  const r = currentRec(); if (!r) { toast('⚠️ Nincs aktuális cikk'); return; }
+  $('tags-article-title').textContent = r.orig_title || r.title || r.url || '';
+  $('tags-new-input').value = r.custom_tags || '';
+  $('tags-suggest').innerHTML = ''; $('tags-suggest-info').style.display = 'none'; sugTok++;
+  showModal('tags-modal-overlay');
+  loadAllTags().catch(() => { /* a keresésnél kiderül */ });
+};
+$('tags-save-btn').onclick = async () => {
+  const r = currentRec(); if (!r) return;
+  try {
+    const val = normalizeTags($('tags-new-input').value, await getCmap());
+    await saveState(r, { custom_tags: val });
+    r.custom_tags = val; allTagsCache = null;
+    closeModal('tags-modal-overlay'); toast(val ? '✅ Címkék mentve' : '✅ Címkék törölve'); paintCard(r);
+  } catch (e) { toast('❌ ' + errText(e), 4000); }
+};
+
+// ── 📚 BM-be küldés (hr.db → bm.db) ─────────────────────────────────────────────
+// A 💙 és 📖 cikkek átkerülnek a bm.db-be (a döntésükkel, indoklásukkal, címkéikkel, AI-adataikkal), a hr.db-ből
+// pedig eltűnnek (az adataik a következő 📤 Laptopnak fájlba kerülnek, az azonosítójuk a „látott” listára).
+const EXP_COND = "decision IN ('menteni', 'olvasni')";
+$('export-btn').onclick = async () => {
+  if (!DBS.hr.open || !DBS.bm.open) { toast('⚠️ A hr.db és a bm.db is legyen megnyitva'); return; }
+  $('exp-result').style.display = 'none';
+  $('exp-run-btn').disabled = true;
+  $('exp-summary').textContent = 'Számolás…';
+  showModal('export-modal-overlay');
+  try {
+    const rows = await q('hr', `SELECT decision, COUNT(*), SUM(protected) FROM bookmarks WHERE ${EXP_COND} GROUP BY decision`);
+    const c = { menteni: [0, 0], olvasni: [0, 0] };
+    rows.forEach(([d, n, p]) => { c[d] = [n, p || 0]; });
+    const n = c.menteni[0] + c.olvasni[0];
+    $('exp-summary').innerHTML = `💙 Menteni: <b>${fmt(c.menteni[0])}</b> · 📖 Olvasni: <b>${fmt(c.olvasni[0])}</b>` +
+      (c.menteni[1] + c.olvasni[1] ? ` · 🛡 védett: <b>${fmt(c.menteni[1] + c.olvasni[1])}</b>` : '') +
+      `<br>Cél: <span class="mono">${esc(getPath('bm'))}</span>`;
+    $('exp-run-btn').disabled = !n;
+    if (!n) $('exp-summary').innerHTML += '<br>Nincs küldhető cikk (💙 vagy 📖 jelölésű).';
+  } catch (e) { $('exp-summary').textContent = '❌ ' + errText(e); }
+};
+$('exp-run-btn').onclick = async () => {
+  const btn = $('exp-run-btn'), out = $('exp-result');
+  btn.disabled = true; out.style.display = 'none';
+  try {
+    const cols = DATA_COLS;
+    const items = (await q('hr', `SELECT ${cols.join(', ')} FROM bookmarks WHERE ${EXP_COND}`)).map(r => { const o = {}; cols.forEach((c, i) => { o[c] = r[i]; }); return o; });
+    if (!items.length) { toast('Nincs küldhető cikk'); return; }
+    const existing = new Map();
+    for (let i = 0; i < items.length; i += 400) {
+      const uids = items.slice(i, i + 400).map(x => x.uid);
+      const rows = await q('bm', `SELECT uid, id, custom_tags, decision, protected FROM bookmarks WHERE uid IN (${uids.map(() => '?').join(',')})`, uids);
+      rows.forEach(([u, id, t, d, p]) => existing.set(u, { id, tags: t || '', decision: d || '', prot: p ? 1 : 0 }));
+    }
+    const cmap = await getCmap();
+    const now = tsNow();
+    const ops = []; let ins = 0, upd = 0;
+    for (const it of items) {
+      const tags = normalizeTags(it.custom_tags || '', cmap);
+      const ex = existing.get(it.uid);
+      if (ex) {
+        const sets = ['protected = MAX(COALESCE(protected, 0), ?)', 'decision = ?', 'decided_by = ?', 'decided_at = ?', 'updated_at = ?'];
+        const params = [it.protected ? 1 : 0, it.decision, it.decided_by || 'en', it.decided_at || now, now];
+        if (it.reason) { sets.push('reason = ?'); params.push(it.reason); }
+        const merged = tags ? unionTags(ex.tags, tags) : ex.tags;
+        if (merged !== ex.tags) { sets.push('custom_tags = ?'); params.push(merged); }
+        if (it.ai_status === 'OK') for (const c of ['category', 'tags', 'note', 'orig_title', 'pub_date', 'ai_status', 'ai_date']) { if (it[c]) { sets.push(`${c} = COALESCE(NULLIF(${c}, ''), ?)`); params.push(it[c]); } }
+        params.push(it.uid);
+        ops.push({ sql: `UPDATE bookmarks SET ${sets.join(', ')} WHERE uid = ?`, params });
+        upd++;
+      } else {
+        const rec = { ...it };
+        rec.custom_tags = tags;
+        rec.category = it.ai_status === 'OK' && it.category ? it.category : (it.source || it.category || '');
+        rec.title = it.orig_title || it.title || '';
+        rec.domain = it.domain || domainOf(it.url, it.source || '');
+        rec.add_date = it.pub_date || it.add_date || dateStr();
+        rec.status = BM_STATUS; rec.origin = it.origin || 'hr'; rec.updated_at = now; rec.sent_at = '';
+        ops.push({ sql: `INSERT INTO bookmarks (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, params: cols.map(c => (rec[c] == null ? (c === 'ai_score' ? null : '') : rec[c])) });
+        ins++;
+      }
+    }
+    await inTx('bm', () => batchAll('bm', ops));
+    // a bm.db-ben már „látott” (régen törölt) azonosító ne akadályozza: most újra a gyűjtemény része
+    await batchAll('bm', items.map(x => ({ sql: 'DELETE FROM latott WHERE uid = ?', params: [x.uid] })));
+    const k = await removeRows('hr', EXP_COND);
+    lastAction = null; allTagsCache = null;
+    out.className = 'box ok'; out.style.display = '';
+    out.innerHTML = `✅ Kész!<br>Új cikk a bm.db-ben: <b>${fmt(ins)}</b><br>Már megvolt, frissítve: <b>${fmt(upd)}</b><br>A hr.db-ből eltávolítva: <b>${fmt(k)}</b> (a következő 📤 Laptopnak fájlba kerülnek)`;
+    toast(`📚 ${fmt(ins + upd)} cikk a BM-ben`, 3500);
+    await loadRecords(); scheduleStats(0);
+  } catch (e) {
+    out.className = 'box no'; out.style.display = ''; out.textContent = '❌ ' + errText(e);
+  } finally { btn.disabled = false; }
+};
+
+// ── megosztás fogadása (böngésző → Megosztás → Cikkek) ──────────────────────────
+function parseShared(d) {
+  const text = String(d.text || '');
+  const m = text.match(/https?:\/\/[^\s<>"']+/i);
+  if (!m) return null;
+  const url = m[0].replace(/[).,;]+$/, '');
+  let title = String(d.subject || '').trim();
+  if (!title) title = text.replace(m[0], '').replace(/\s+/g, ' ').trim();
+  return { url, title };
+}
+// a rovat kitalálása: ugyanazon domainű meglévő cikk rovata / kategóriája (indexelt URL-tartomány-lekérdezés)
+async function guessSource(url, db) {
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
+  for (const h of [host, 'www.' + host]) {
+    for (const proto of ['https', 'http']) {
+      try {
+        const rows = await q(db, `SELECT ${rovatCol(db)} FROM bookmarks WHERE url >= ? AND url < ? AND COALESCE(${rovatCol(db)}, '') <> '' LIMIT 1`, [`${proto}://${h}/`, `${proto}://${h}0`]);
+        if (rows.length && rows[0][0]) return rows[0][0];
+      } catch { /* nem végzetes */ }
+    }
+  }
+  return '';
+}
+let shareDup = null, shareChecking = false;
+const shareDb = () => $('share-db').value;
+async function checkShareDup() {
+  const url = $('share-url').value.trim();
+  const box = $('share-dup'), btn = $('share-save-btn');
+  box.style.display = 'none'; shareDup = null;
+  if (!/^https?:\/\//i.test(url)) { btn.disabled = false; return; }
+  shareChecking = true; btn.disabled = true;
+  const my = url, db = shareDb();
+  try {
+    const uid = makeUid(url);
+    const rows = await q(db, 'SELECT title, decision FROM bookmarks WHERE uid = ?', [uid]);
+    if ($('share-url').value.trim() !== my) return;
+    if (rows.length) {
+      shareDup = { title: rows[0][0] || '', decision: rows[0][1] || '' };
+      box.className = 'box no';
+      box.textContent = `⛔ Ez a cikk már szerepel a ${DB_FILES[db]}-ben${shareDup.decision ? ` (${DEC_LABEL[shareDup.decision] || shareDup.decision})` : ''}: ${shareDup.title.slice(0, 80)}\nNem adom hozzá újra.`;
+      box.style.display = '';
+    } else {
+      const other = openDbs().filter(k => k !== db);
+      for (const k of other) {
+        const r2 = await q(k, 'SELECT title FROM bookmarks WHERE uid = ?', [uid]).catch(() => []);
+        if (r2.length) { box.className = 'box'; box.textContent = `ℹ️ A ${DB_FILES[k]}-ben már megvan: ${String(r2[0][0] || '').slice(0, 80)}`; box.style.display = ''; break; }
+      }
+      const gone = await qVal(db, 'SELECT deleted_at FROM latott WHERE uid = ?', [uid]).catch(() => null);
+      if (gone != null && box.style.display === 'none') {
+        box.className = 'box'; box.textContent = `ℹ️ Ezt a cikket korábban (${gone || '?'}) véglegesen törölted. Hozzáadhatod, ha mégis kell.`; box.style.display = '';
+      }
+    }
+  } catch { /* nem végzetes: az ellenőrzés nélkül is menthető */ }
+  finally { if ($('share-url').value.trim() === my) { shareChecking = false; btn.disabled = !!shareDup; } }
+}
+let shareUrlTimer = null;
+$('share-url').addEventListener('input', () => { clearTimeout(shareUrlTimer); shareUrlTimer = setTimeout(checkShareDup, 400); });
+$('share-db').addEventListener('change', async () => {
+  $('share-save-btn').textContent = `💾 Hozzáadás: ${DB_FILES[shareDb()]}`;
+  await checkShareDup();
+  const g = await guessSource($('share-url').value.trim(), shareDb()).catch(() => '');
+  if (g) $('share-source').value = g;
+});
+async function handleShared(d) {
+  if (!d || !d.text) return;
+  if (!openDbs().length) { pendingShare = d; toast('A megosztott linket az adatbázis megnyitása után adom hozzá', 3500); return; }
+  const p = parseShared(d);
+  if (!p) { toast('⚠️ A megosztott szövegben nincs webcím', 3500); return; }
+  const sel = $('share-db');
+  sel.innerHTML = openDbs().map(k => `<option value="${k}">${DB_NAMES[k]} – ${DB_FILES[k]}</option>`).join('');
+  sel.value = DBS.hr.open ? 'hr' : act;
+  $('share-save-btn').textContent = `💾 Hozzáadás: ${DB_FILES[shareDb()]}`;
+  $('share-url').value = p.url; $('share-title').value = p.title; $('share-reason').value = '';
+  $('share-source').value = NO_SOURCE; $('share-marked').checked = true; $('share-reading').checked = false; $('share-prot').checked = false;
+  $('share-dup').style.display = 'none'; shareDup = null;
+  showModal('share-modal-overlay');
+  await checkShareDup();
+  try {
+    const g = await guessSource(p.url, shareDb());
+    if (g && $('share-source').value === NO_SOURCE) $('share-source').value = g;
+  } catch { /* nem végzetes */ }
+}
+$('share-save-btn').onclick = async () => {
+  const url = $('share-url').value.trim(); const title = $('share-title').value.trim();
+  const db = shareDb();
+  if (!/^https?:\/\//i.test(url)) { toast('⚠️ Érvénytelen webcím'); return; }
+  if (shareChecking) { toast('Ellenőrzés folyamatban…'); return; }
+  if (shareDup) { toast('⛔ Ez a cikk már megvan', 3000); return; }
+  if (!title) { toast('⚠️ A cím nem lehet üres'); return; }
+  if (!DBS[db] || !DBS[db].open) { toast('⚠️ Az adatbázis nincs megnyitva'); return; }
+  const decision = $('share-reading').checked ? 'olvasni' : 'menteni';
+  const prot = $('share-prot').checked ? 1 : 0;
+  const rov = $('share-source').value.trim() || NO_SOURCE;
+  const reason = $('share-reason').value.trim();
+  const d = new Date(), date = `${dateStr(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`, now = tsNow(d);
+  const uid = makeUid(url);
+  try {
+    const again = await qVal(db, 'SELECT COUNT(*) FROM bookmarks WHERE uid = ?', [uid]);
+    if (again) { checkShareDup(); toast('⛔ Ez a cikk már megvan', 3000); return; }
+    const rec = { uid, url, title, domain: domainOf(url), add_date: date, origin: 'share', status: db === 'hr' ? '' : 'Megosztás (telefon)',
+      decision, decided_by: 'en', decided_at: now, reason, protected: prot, updated_at: now };
+    if (db === 'hr') rec.source = rov; else rec.category = rov;
+    const cols = Object.keys(rec);
+    await run(db, `INSERT INTO bookmarks (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map(c => rec[c]));
+    await run(db, 'DELETE FROM latott WHERE uid = ?', [uid]);
+    await markChanged(db, uid);
+    const row = await qVal(db, 'SELECT id FROM bookmarks WHERE uid = ?', [uid]);
+    closeModal('share-modal-overlay');
+    toast(`✅ Hozzáadva (${decision === 'olvasni' ? '📖' : '💙'}) – ${DB_FILES[db]}`, 3000);
+    lastAction = null; scheduleStats(0); allTagsCache = null;
+    clearRovat();
+    $('search-input').value = ''; $('search-clear').style.display = 'none';
+    if (db !== act) { act = db; lsSet('ck_act', act); paintDbSwitch(); }
+    await setMode('all', row);
+  } catch (e) { toast('❌ ' + errText(e), 5000); }
+};
+window.__ckShare = handleShared;
+window.__ckUtil = { makeUid };
+try { NATIVE.addListener('shared', handleShared); } catch { /* böngészőben nincs */ }
+
+// ── összevonás másik ugyanilyen fájllal + duplikációk ───────────────────────────
+const DEFAULT_MERGE_DIR = '/storage/emulated/0/Norbi/Osszevonas';
+const common = { $, NATIVE, toast, fmt, esc, errText, showModal, lsGet, lsSet, lsDel, pad, getCmap, findCmap,
+  activeDb: () => act, activeKind: () => DBS[act].kind || act, activePath: () => getPath(act), activeFileName: () => getPath(act).replace(/^.*\//, '') };
+const mergeUi = createMerge({
+  ...common, defaultDir: DEFAULT_MERGE_DIR, mergeDir: () => lsGet('ck_path_merge', '') || DEFAULT_MERGE_DIR,
+  onDone: async () => { allTagsCache = null; allTagsLoading = null; cmapCache = null; lastAction = null; await loadRecords(); scheduleStats(0); refreshSettingsCounts(); },
+});
+$('merge-open-btn').onclick = () => { if (!DBS[act].open) { toast('⚠️ Nincs megnyitott adatbázis'); return; } mergeUi.open(); };
+const dupesUi = createDupes(common);
+$('dup-open-btn').onclick = () => { if (!DBS[act].open) { toast('⚠️ Nincs megnyitott adatbázis'); return; } dupesUi.open(); };
+$('dup-modal-overlay').addEventListener('click', () => { /* a bezárás után frissít */ });
+const dupClose = $('dup-modal-overlay').querySelector('[data-close]');
+dupClose.addEventListener('click', async () => { if (dupesUi.isDirty()) { dupesUi.clean(); lastAction = null; await loadRecords(); scheduleStats(0); } });
+
+// ── indulás ─────────────────────────────────────────────────────────────────────
+(async () => {
+  if (lsGet('ck_theme') === 'light') { document.body.classList.add('light'); $('theme-btn').textContent = '☀️'; }
+  if (lsGet('ck_rows_visible') === '0') rowsVisible = false;
+  const s = lsGet('ck_sort'); if (s === 'desc' || s === 'asc' || s === 'random') sortMode = s;
+  const a = lsGet('ck_act'); if (DBS[a]) act = a;
+  applyRows();
+  applyColors(getStoredColors());
+  paintSortButtons();
+  paintRovatBtn();
+  paintSearchBtn();
+  showEmpty();
+  const d = await NATIVE.getShared().catch(() => null);
+  if (d && d.text) pendingShare = d;
+  const ok = await openAll(true);
+  if (!ok) await showSettings();
+  else if (pendingShare) { const sh = pendingShare; pendingShare = null; handleShared(sh); }
+})();

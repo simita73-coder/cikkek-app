@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0f1117">
+<title>Cikkek</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:pointer;font-family:inherit}
+
+:root{
+  --bg:#0f1117;--bg2:#1a1d27;--bg3:#222636;--bg4:#2a2f45;
+  --txt:#e8eaf0;--txt2:#9aa0b8;--txt3:#6b7289;
+  --blue:#4a9eff;--blue2:#1a3a6a;--blue3:#0d2040;
+  --red:#ff5a5a;--red2:#6a1a1a;
+  --green:#4acd8d;--green2:#0d3d28;
+  --amber:#e8b64a;--amber2:#4a3a0d;
+  --purple:#b085f5;--purple2:#2e1a4a;
+  --border:#252a3d;--border2:#353b55;
+  --r:10px;--r2:6px;--r3:20px;
+  --nav-icon-color:#9aa0b8;
+  --tag-chip-color:#9aa0b8;
+  --domain-chip-color:#4a9eff;
+  --date-chip-color:#6b7289;
+  --title-color:#e8eaf0;
+  --url-color:#9aa0b8;
+  --stats-color:#9aa0b8;
+  --sat:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));
+  --sab:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));
+  --sal:max(env(safe-area-inset-left,0px),var(--safe-area-inset-left,0px));
+  --sar:max(env(safe-area-inset-right,0px),var(--safe-area-inset-right,0px));
+  --kb:0px;
+}
+body.light{
+  --bg:#f5f5f7;--bg2:#ffffff;--bg3:#f0f0f2;--bg4:#e4e4e8;
+  --txt:#1a1a1e;--txt2:#4a4a54;--txt3:#888896;
+  --blue:#1a6fd4;--blue2:#dbeafe;--blue3:#eff6ff;
+  --red:#cc2222;--red2:#fde8e8;
+  --green:#1a7a4a;--green2:#dcfce7;
+  --amber:#9a6500;--amber2:#fef9c3;
+  --purple:#6b21a8;--purple2:#f3e8ff;
+  --border:#d8d8e0;--border2:#c4c4cc;
+  --nav-icon-color:#4a4a54;--tag-chip-color:#4a4a54;
+  --domain-chip-color:#1a6fd4;--date-chip-color:#888896;
+  --title-color:#1a1a1e;--url-color:#4a4a54;--stats-color:#4a4a54;
+}
+html,body{height:100%;overflow:hidden;background:var(--bg)}
+body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:var(--txt)}
+#app{display:flex;flex-direction:column;height:100vh;height:100dvh;padding-left:var(--sal);padding-right:var(--sar);padding-bottom:var(--kb)}
+
+/* ── FEJLÉC ── */
+#header{background:var(--bg2);border-bottom:1px solid var(--border);padding:8px 12px;padding-top:calc(8px + var(--sat));display:flex;align-items:center;gap:6px;flex-shrink:0}
+#header h1{font-size:14px;font-weight:700;flex:1;min-width:0}
+#header h1 small{display:block;font-size:10px;font-weight:400;color:var(--txt3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#header h1 #ver{font-size:10px;font-weight:400;color:var(--txt3)}
+.hb{background:#000;border:1px solid rgba(255,255,255,0.3);color:var(--txt);border-radius:var(--r2);padding:7px 10px;font-size:13px;font-weight:500;flex-shrink:0;white-space:nowrap}
+body.light .hb{background:#fff;border-color:rgba(0,0,0,0.25)}
+.hb.primary,body.light .hb.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.hb:active{opacity:.7}
+
+/* ── SOROK ── */
+#nav-row,#mode-row{background:var(--bg2);border-bottom:1px solid var(--border);padding:5px 10px;flex-shrink:0;display:flex;gap:5px}
+.nb{flex:1;background:#000;border:1px solid rgba(255,255,255,0.28);color:var(--nav-icon-color);border-radius:var(--r2);padding:8px 4px;font-size:17px;text-align:center;line-height:1}
+body.light .nb{background:#fff;border-color:rgba(0,0,0,0.22)}
+.nb.on        {background:var(--blue2);  border-color:var(--blue);  color:var(--blue)!important}
+.nb.on-green  {background:var(--green2); border-color:var(--green); color:var(--green)!important}
+.nb.on-amber  {background:var(--amber2); border-color:var(--amber); color:var(--amber)!important}
+.nb.on-red    {background:var(--red2);   border-color:var(--red);   color:var(--red)!important}
+.nb.on-purple {background:var(--purple2);border-color:var(--purple);color:var(--purple)!important}
+.nb:active{opacity:.7;transform:scale(.95)}
+.nb.mb{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0;padding:10px 1px 8px}
+.mb .mi{font-size:19px;line-height:1}
+.mb .mn{font-size:11px;font-weight:600;line-height:1;color:var(--stats-color);white-space:nowrap}
+.mb .mn.long{font-size:10.5px;letter-spacing:-.2px}
+.mb.filt .mi::after{content:'●';font-size:8px;color:var(--amber);vertical-align:top;margin-left:1px}
+
+/* ── KERESÉS ── */
+#search-row{background:var(--bg2);border-bottom:1px solid var(--border);padding:6px 10px;flex-shrink:0;display:flex;gap:6px;align-items:center}
+#search-wrap{flex:1;display:flex;align-items:center;background:#000;border:1px solid rgba(255,255,255,0.25);border-radius:var(--r2);overflow:hidden;min-width:0}
+body.light #search-wrap{background:#fff;border-color:rgba(0,0,0,0.2)}
+#search-input{flex:1;background:transparent;border:none;color:var(--txt);padding:7px 10px;font-size:16px;outline:none;min-width:0}
+#search-input::placeholder{color:var(--txt3)}
+#search-clear{background:none;border:none;color:#ff5a5a;padding:0 10px;font-size:16px;line-height:1;flex-shrink:0;display:none}
+
+/* ── STATISZTIKA ── */
+#stats-row{padding:5px 14px;border-bottom:1px solid var(--border);flex-shrink:0;background:var(--bg);display:flex;flex-direction:column;gap:3px}
+.stats-line{display:flex;align-items:center;gap:11px;flex-wrap:nowrap}
+.stats-line span{font-size:12px;color:var(--txt3);white-space:nowrap}
+.stats-line span b{color:var(--stats-color);font-weight:600}
+
+/* ── CIKK TERÜLET ── */
+#card-area{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 14px 10px;min-height:0}
+.card-domain-row{display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:nowrap;overflow:hidden}
+.domain-chip{font-size:12px;font-weight:700;color:var(--domain-chip-color);background:#000;border:1px solid var(--domain-chip-color);padding:4px 12px;border-radius:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px;flex-shrink:0}
+body.light .domain-chip{background:#fff}
+.date-chip{font-size:12px;font-weight:600;color:var(--date-chip-color);border:1px solid var(--date-chip-color);padding:3px 10px;border-radius:12px;white-space:nowrap;flex-shrink:0}
+.card-status-icons{font-size:14px;margin-left:auto;white-space:nowrap;flex-shrink:0;letter-spacing:2px}
+#card-tags{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.tag-chip{color:var(--tag-chip-color);border:1px solid var(--tag-chip-color);background:#000;border-radius:4px;padding:3px 9px;font-size:12px;white-space:nowrap}
+body.light .tag-chip{background:#fff}
+.card-title{font-size:20px;font-weight:700;line-height:1.4;color:var(--title-color);margin-bottom:12px;overflow-wrap:break-word;word-break:break-word}
+.card-url{font-size:11px;color:var(--url-color);word-break:break-all;overflow-wrap:break-word;line-height:1.5}
+#card-tri{margin:0 0 12px;display:flex;flex-direction:column;gap:6px}
+#card-tri:empty{display:none}
+.tri-box{font-size:12px;line-height:1.55;color:var(--txt2);background:var(--bg3);border:1px solid var(--border2);border-radius:var(--r2);padding:8px 10px;overflow-wrap:break-word;white-space:pre-wrap}
+.tri-box b{color:var(--txt)}
+.tri-box.ai{border-color:var(--purple)}
+#card-ai{margin:0 0 12px;padding:10px 12px;background:var(--bg3);border:1px solid var(--border2);border-left:3px solid var(--purple);border-radius:var(--r2)}
+.ai-cat{font-size:12px;font-weight:600;color:var(--txt2);margin-bottom:6px}
+.ai-note{font-size:14px;line-height:1.55;color:var(--txt);overflow-wrap:break-word}
+.ai-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.ai-tag{font-size:11px;color:var(--txt2);border:1px dashed var(--border2);border-radius:4px;padding:2px 7px;white-space:nowrap}
+.ai-err{font-size:12px;color:var(--txt2)}
+#empty-state{display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:40px 20px;text-align:center}
+#empty-state .ico{font-size:52px;opacity:.25}
+#empty-state p{font-size:14px;color:var(--txt3);line-height:1.7;max-width:290px}
+
+/* ── MIÉRT MEZŐ ── */
+#reason-wrap{flex-shrink:0;border-top:1px solid var(--border);background:var(--bg2);padding:6px 10px 6px}
+#reason-row{display:flex;align-items:center;gap:8px;margin-bottom:5px}
+#reason-label{font-size:12px;color:var(--txt3);flex:1}
+#btn-tag{background:#000;border:1px solid rgba(255,255,255,0.28);color:var(--tag-chip-color);border-radius:var(--r2);padding:5px 12px;font-size:13px;font-weight:600;flex-shrink:0;white-space:nowrap}
+body.light #btn-tag{background:#fff;border-color:rgba(0,0,0,0.22)}
+#btn-tag:active{opacity:.7}
+#reason-input{width:100%;background:#000;border:1px solid rgba(255,255,255,0.25);border-radius:var(--r2);color:var(--txt);padding:8px 10px;font-size:16px;font-family:inherit;resize:none;outline:none;height:58px;display:block}
+body.light #reason-input{background:#fff;border-color:rgba(0,0,0,0.2)}
+#reason-input:focus{border-color:var(--blue)}
+#reason-input::placeholder{color:var(--txt3);font-size:14px}
+
+/* ── ALSÓ GOMBSOR ── */
+#bottom-bar{background:var(--bg2);border-top:1px solid var(--border);padding:8px 10px;padding-bottom:calc(8px + var(--sab));flex-shrink:0;display:flex;gap:5px}
+.actbtn{flex:1;border:1px solid rgba(255,255,255,0.28);border-radius:8px;height:54px;font-size:24px;display:flex;align-items:center;justify-content:center;-webkit-user-select:none;user-select:none}
+body.light .actbtn{border-color:rgba(0,0,0,0.2)}
+.actbtn.open{background:var(--green2);color:var(--green)}
+.actbtn.prot{background:var(--purple2);color:var(--purple)}
+.actbtn.prot.on{background:var(--purple);color:#fff}
+.actbtn.read{background:var(--amber2);color:var(--amber)}
+.actbtn.read.on{background:var(--amber);color:#1a1a1a}
+.actbtn.save{background:var(--blue2);color:var(--blue)}
+.actbtn.save.on{background:var(--blue);color:#fff}
+.actbtn.del{background:var(--red2);color:var(--red)}
+.actbtn.del.on{background:var(--red);color:#fff}
+.actbtn:active{opacity:.75;transform:scale(.95)}
+.actbtn.cool{opacity:.35}
+
+/* ── MODÁLIS ABLAKOK ── */
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.75);display:none;align-items:flex-end;justify-content:center;z-index:100;padding-bottom:var(--kb)}
+.modal-overlay.show{display:flex}
+.modal{background:var(--bg2);border-radius:var(--r) var(--r) 0 0;width:100%;max-width:600px;border-top:1px solid var(--border2);max-height:88vh;max-height:88dvh;display:flex;flex-direction:column}
+.modal-hdr{padding:14px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-shrink:0}
+.modal-hdr h2{font-size:15px;font-weight:600}
+.modal-close{background:none;border:none;color:var(--txt2);font-size:22px;padding:4px 8px;line-height:1}
+.modal-body{padding:14px 18px;padding-bottom:calc(14px + var(--sab));overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:10px}
+.big-btn{background:var(--blue);color:#fff;border:none;border-radius:var(--r);padding:14px;font-size:15px;font-weight:600;width:100%}
+.big-btn2{background:var(--bg3);color:var(--txt2);border:1px solid var(--border2);border-radius:var(--r);padding:12px;font-size:14px;width:100%}
+.big-btn.danger{background:var(--red2);color:var(--red);border:1px solid var(--red)}
+.big-btn:disabled,.big-btn2:disabled{opacity:.45}
+.big-btn:active,.big-btn2:active{opacity:.8}
+.box{padding:10px 12px;border:1px solid var(--border2);border-radius:var(--r2);background:var(--bg3);font-size:13px;line-height:1.55;overflow-wrap:break-word}
+.box.ok{border-color:var(--green)}
+.box.no{border-color:var(--red)}
+.check-row{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)}
+.check-row:last-child{border-bottom:none}
+.check-row input[type=checkbox],.check-row input[type=radio]{width:20px;height:20px;accent-color:var(--blue);flex-shrink:0}
+.check-row label{font-size:15px;color:var(--txt);flex:1}
+.txt-input{width:100%;background:#000;border:1px solid rgba(255,255,255,0.25);border-radius:var(--r2);color:var(--txt);padding:10px 12px;font-size:16px;outline:none;min-width:0;font-family:inherit}
+body.light .txt-input{background:#fff;border-color:rgba(0,0,0,0.2)}
+.txt-input:focus{border-color:var(--blue)}
+textarea.txt-input{resize:none;height:64px}
+.mono{font-family:ui-monospace,monospace;font-size:13px}
+.field-label{font-size:11px;color:var(--txt3);margin-bottom:-4px}
+.row2{display:flex;gap:8px}
+.row2>*{min-width:0}
+.info{font-size:10.5px;color:var(--txt3);line-height:1.55}
+.section{margin-bottom:6px;padding-bottom:14px;border-bottom:2px solid var(--blue);display:flex;flex-direction:column;gap:8px}
+.section h3{font-size:13px;font-weight:600;color:var(--blue)}
+.section.danger-sec{border-bottom-color:var(--red)}
+.section.danger-sec h3{color:var(--red)}
+.path-save{background:var(--blue);color:#fff;border:none;border-radius:var(--r2);padding:8px 12px;font-size:12px;font-weight:600;flex-shrink:0;white-space:nowrap}
+
+/* rovat lista */
+.rovat-item{padding:12px 0;border-bottom:1px solid var(--border);font-size:14px;color:var(--txt);display:flex;align-items:center;gap:4px}
+.rovat-item:last-child{border-bottom:none}
+.rovat-item.on{color:var(--blue);font-weight:600}
+.rv-box{display:flex;align-items:center;justify-content:center;width:48px;align-self:stretch;margin:-12px 0;flex-shrink:0}
+.rv-chk{width:20px;height:20px;accent-color:var(--blue);pointer-events:none}
+.rv-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rovat-count{font-size:12px;color:var(--txt3);flex-shrink:0;white-space:nowrap}
+.modal-sub{padding:10px 18px 8px;display:flex;flex-direction:column;gap:8px;flex-shrink:0;border-bottom:1px solid var(--border)}
+.modal-foot{padding:10px 18px;padding-bottom:calc(10px + var(--sab));border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px;flex-shrink:0}
+.rv-opts{display:flex;flex-wrap:wrap;gap:6px 18px}
+.rv-opt{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--txt)}
+.rv-opt input{width:18px;height:18px;accent-color:var(--blue)}
+.rv-sort{background:#000;border:1px solid rgba(255,255,255,0.28);color:var(--txt2);border-radius:var(--r2);padding:0 11px;font-size:12px;flex-shrink:0;white-space:nowrap}
+body.light .rv-sort{background:#fff;border-color:rgba(0,0,0,0.22)}
+.rv-sort.on{background:var(--blue2);border-color:var(--blue);color:var(--blue)}
+.mg-line{font-size:12.5px;line-height:1.6}
+.mg-line b{color:var(--txt)}
+.mg-file small{display:block;color:var(--txt3);font-size:11px;margin-top:2px}
+.mg-file.off label{color:var(--txt3)}
+#merge-log{white-space:pre-wrap;font-size:12.5px;line-height:1.6}
+
+/* címkék */
+#tags-article-title{font-size:13px;color:var(--txt3);line-height:1.5;padding:8px;background:var(--bg3);border-radius:var(--r2);overflow-wrap:break-word}
+.tags-save-btn{background:var(--blue);color:#fff;border:none;border-radius:var(--r2);padding:9px 14px;font-size:13px;font-weight:600;flex-shrink:0}
+.tags-section-label{font-size:11px;color:var(--txt3)}
+.tags-chips{display:flex;flex-wrap:wrap;gap:6px;max-height:34vh;overflow-y:auto}
+.top-tag{background:#000;color:var(--tag-chip-color);border:1px solid var(--tag-chip-color);border-radius:var(--r3);padding:6px 14px;font-size:12px}
+body.light .top-tag{background:#fff}
+.top-tag:active{opacity:.7}
+.top-tag.new-tag{border-style:dashed}
+.actbtn.offline{outline:2px solid var(--tag-chip-color);outline-offset:-2px}
+
+/* színek */
+.color-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border)}
+.color-row:last-of-type{border-bottom:none}
+.color-row label{font-size:13px;color:var(--txt2);flex:1;line-height:1.4}
+.hex-input{width:90px;background:#000;border:1px solid rgba(255,255,255,0.25);border-radius:var(--r2);color:var(--txt);padding:6px 8px;font-size:14px;font-family:monospace;outline:none;flex-shrink:0}
+body.light .hex-input{background:#fff;border-color:rgba(0,0,0,0.2)}
+.hex-input:focus{border-color:var(--blue)}
+.col-preview{width:26px;height:26px;border-radius:50%;border:2px solid var(--border2);flex-shrink:0}
+.color-apply-row{display:flex;gap:8px;margin-top:4px}
+.color-apply-btn{flex:1;background:var(--blue);color:#fff;border:none;border-radius:var(--r2);padding:11px;font-size:14px;font-weight:600}
+.color-reset-btn{flex:1;background:var(--bg3);color:var(--txt2);border:1px solid var(--border2);border-radius:var(--r2);padding:11px;font-size:14px}
+.color-apply-btn:active,.color-reset-btn:active{opacity:.8}
+
+#toast{position:fixed;bottom:calc(205px + var(--sab));left:50%;transform:translateX(-50%);background:var(--bg4);border:1px solid var(--border2);color:var(--txt);padding:9px 18px;border-radius:var(--r3);font-size:13px;z-index:200;opacity:0;transition:opacity .3s;pointer-events:none;max-width:92vw;text-align:center}
+#toast.show{opacity:1}
+
+/* ── Cikkek: HR / BM / HB kapcsoló ── */
+#db-switch{font-weight:700}
+#db-switch.sw-hr{border-color:var(--green);color:var(--green)}
+#db-switch.sw-bm{border-color:var(--blue);color:var(--blue)}
+#db-switch.sw-hb{border-color:var(--amber);color:var(--amber)}
+#db-switch:disabled{opacity:1}
+body.ai-mode #stats-row{border-bottom-color:var(--green)}
+#stat-ai-line{font-size:11.5px;color:var(--txt3)}
+#stat-ai-line:empty{display:none}
+#stat-ai-line b{color:var(--stats-color)}
+
+/* AI-vélemények a kártyán */
+.tri-box .by{color:var(--txt3);font-size:11px}
+.tri-box.ai{white-space:normal;display:flex;flex-direction:column;gap:5px}
+.tri-box.ai.unsure{border-color:var(--amber)}
+.ai-row{font-size:13px;color:var(--txt2)}
+.ai-row b{color:var(--txt)}
+.ai-row.ai-sum{border-top:1px solid var(--border2);padding-top:6px;margin-top:2px;font-size:14px}
+.ai-row .pct{font-size:15px}
+.ai-why{font-size:12px;color:var(--txt3);line-height:1.5;margin:2px 0 0 26px;white-space:pre-wrap}
+.sg{display:inline-block;width:22px;text-align:center;border-radius:4px}
+.sg.del{background:var(--red2);color:var(--red)}
+.sg.read{background:var(--blue2);color:var(--blue)}
+.warn{color:var(--amber);font-size:12px;font-weight:600}
+.actbtn.aiok{background:var(--green2);color:var(--green);font-size:19px;letter-spacing:-2px}
+#btn-reason{background:var(--green2);border:1px solid var(--green);color:var(--green);border-radius:var(--r2);padding:5px 10px;font-size:13px;font-weight:600;flex-shrink:0;white-space:nowrap}
+#btn-reason:active{opacity:.7}
+
+/* −/+ léptetők */
+.stepper{display:flex;align-items:center;gap:6px}
+.stepper .sl{font-size:12px;color:var(--txt3);width:34px;flex-shrink:0}
+.stepper button{width:46px;height:42px;background:var(--bg3);border:1px solid var(--border2);color:var(--txt);border-radius:var(--r2);font-size:20px;font-weight:700;flex-shrink:0}
+.stepper button:active{opacity:.7}
+.stepper input{width:76px;text-align:center;flex:0 0 76px;padding:10px 4px}
+.stepper .pc{font-size:14px;color:var(--txt2)}
+.bulk-box{display:flex;flex-direction:column;gap:7px;padding:10px;border:1px solid var(--border2);border-radius:var(--r2)}
+.bulk-box.del{border-color:var(--red2)}
+.bulk-box.read{border-color:var(--blue2)}
+.bulk-box h4{font-size:13px;font-weight:600}
+.bulk-box.del h4{color:var(--red)}
+.bulk-box.read h4{color:var(--blue)}
+.big-btn.blue2{background:var(--blue2);color:var(--blue);border:1px solid var(--blue)}
+
+/* duplikációk */
+.dup-btnrow{display:flex;flex-direction:column;gap:8px}
+.dup-group{border:1px solid var(--border2);border-radius:var(--r2);padding:8px;display:flex;flex-direction:column;gap:8px;background:var(--bg3)}
+.dup-gtitle{font-size:12px;color:var(--txt3);font-weight:600}
+.dup-row{border-top:1px solid var(--border);padding-top:8px;display:flex;flex-direction:column;gap:4px}
+.dup-row:first-of-type{border-top:none;padding-top:0}
+.dup-head{font-size:12px;color:var(--txt2);display:flex;gap:6px;align-items:center}
+.dup-id{font-family:ui-monospace,monospace;color:var(--txt3)}
+.dup-date{margin-left:auto;color:var(--txt3)}
+.dup-title{font-size:14px;font-weight:600;line-height:1.4;overflow-wrap:break-word}
+.dup-tags{font-size:11.5px;color:var(--tag-chip-color)}
+.dup-url{font-size:11.5px;color:var(--url-color);word-break:break-all;font-family:ui-monospace,monospace}
+.dup-url .dd{color:var(--red);background:var(--red2);padding:0 2px;border-radius:3px}
+.dup-btns{display:flex;gap:8px;margin-top:2px}
+.dup-btns button{flex:1;border-radius:var(--r2);padding:8px;font-size:13px;border:1px solid var(--border2);background:var(--bg2);color:var(--txt)}
+.dup-btns .dup-del{border-color:var(--red);color:var(--red);background:var(--red2)}
+#dup-nav{display:flex;gap:8px;align-items:center}
+#dup-nav button{flex:1}
+#dup-page{flex:1;text-align:center;font-size:13px;color:var(--txt2)}
+select.txt-input{appearance:auto}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- FEJLÉC -->
+  <div id="header">
+    <h1>Cikkek <span id="ver">v1.0</span> <small id="db-lbl">Nincs adatbázis megnyitva</small></h1>
+    <button class="hb sw-hr" id="db-switch" title="Váltás a megnyitott adatbázisok között">📰 HR</button>
+    <button class="hb" id="toggle-rows-btn" title="Gombsorok elrejtése">▲</button>
+    <button class="hb" id="theme-btn">🌙</button>
+    <button class="hb primary" id="export-btn" title="A 💙 és 📖 cikkek átküldése a bm.db-be">📚 <span id="exp-count">0</span></button>
+  </div>
+
+  <!-- 1. gombsor: beállítások | visszavonás | rendezés | véletlen | rovat -->
+  <div id="nav-row">
+    <button class="nb" id="btn-colors"  title="Beállítások">⚙️</button>
+    <button class="nb" id="btn-undo"    title="Visszavonás">↩</button>
+    <button class="nb" id="btn-sort"    title="Dátum szerinti sorrend">⬇</button>
+    <button class="nb" id="btn-shuffle" title="Véletlen sorrend">🔀</button>
+    <button class="nb" id="btn-rovat"   title="Rovat szűrő">📁</button>
+  </div>
+
+  <!-- KERESÉS -->
+  <div id="search-row">
+    <div id="search-wrap">
+      <input type="search" id="search-input" placeholder="Keresés..." autocomplete="off" spellcheck="false">
+      <button id="search-clear">✕</button>
+    </div>
+    <button class="hb" id="search-fields-btn">🔍 Miben ▾</button>
+  </div>
+
+  <!-- módok: 🧠 ellenőrzés | 🛡 védett | 💙 | 📖 | 🗑 | ✨ mind (alattuk a darabszám) -->
+  <div id="mode-row">
+    <button class="nb mb" id="btn-mode-ai"    title="🧠 Ellenőrzés: AI-javaslatok és döntéseid"><span class="mi">🧠</span><b class="mn" id="stat-ai">–</b></button>
+    <button class="nb mb" id="btn-mode-prot"  title="Védett cikkek"><span class="mi">🛡</span><b class="mn" id="stat-prot">–</b></button>
+    <button class="nb mb" id="btn-mode-saved" title="Menteni (💙)"><span class="mi">💙</span><b class="mn" id="stat-marked">–</b></button>
+    <button class="nb mb" id="btn-mode-read"  title="Olvasni"><span class="mi">📖</span><b class="mn" id="stat-read">–</b></button>
+    <button class="nb mb" id="btn-mode-del"   title="Törölni"><span class="mi">🗑</span><b class="mn" id="stat-del">–</b></button>
+    <button class="nb mb on" id="btn-mode-all" title="Mind: új + 💙 + 📖; a szám az eldöntetleneké"><span class="mi">✨</span><b class="mn" id="stat-seen">–</b></button>
+  </div>
+
+  <!-- STATISZTIKA -->
+  <div id="stats-row">
+    <div class="stats-line">
+      <span>Σ <b id="stat-total">–</b></span>
+      <span>📍 <b id="stat-pos">–</b></span>
+    </div>
+    <div id="stat-ai-line"></div>
+  </div>
+
+  <!-- CIKK TERÜLET -->
+  <div id="card-area">
+    <div id="empty-state">
+      <div class="ico">📰</div>
+      <p id="empty-msg">Nincs adatbázis megnyitva.<br><br>Koppints a ⚙️ gombra.</p>
+    </div>
+    <div id="card-content" style="display:none">
+      <div class="card-domain-row">
+        <span class="domain-chip" id="card-domain">–</span>
+        <span class="date-chip"   id="card-date">–</span>
+        <span class="card-status-icons" id="card-status-icons"></span>
+      </div>
+      <div id="card-tags" style="display:none"></div>
+      <div class="card-title" id="card-title">–</div>
+      <div id="card-tri"></div>
+      <div id="card-ai" style="display:none"></div>
+      <div class="card-url"   id="card-url"></div>
+    </div>
+  </div>
+
+  <!-- MIÉRT MEZŐ + CÍMKE -->
+  <div id="reason-wrap">
+    <div id="reason-row">
+      <span id="reason-label">💬 Miért? (opcionális)</span>
+      <button id="btn-reason" style="display:none" title="Csak az indoklást menti, a döntés nem változik">💾 Indoklás</button>
+      <button id="btn-tag" title="Címkék szerkesztése">🏷 címke</button>
+    </div>
+    <textarea id="reason-input" placeholder="✍️ Írj indoklást, majd nyomj döntés gombot…" autocomplete="off"></textarea>
+  </div>
+
+  <!-- ALSÓ GOMBSOR -->
+  <div id="bottom-bar">
+    <button class="actbtn open" id="act-open" title="Megnyitás a böngészőben">🌐</button>
+    <button class="actbtn prot" id="act-prot" title="Védelem">🛡</button>
+    <button class="actbtn read" id="act-read" title="Olvasni">📖</button>
+    <button class="actbtn save" id="act-save" title="Menteni">💙</button>
+    <button class="actbtn del"  id="act-del"  title="Törölni">🗑</button>
+    <button class="actbtn aiok" id="act-ai"   title="Az AI javaslatának elfogadása (a te döntésed lesz)" style="display:none">✔</button>
+  </div>
+</div>
+
+<!-- KERESÉSI MEZŐK MODAL -->
+<div class="modal-overlay" id="search-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2>🔍 Miben keressen?</h2><button class="modal-close" data-close="search-modal-overlay">✕</button></div>
+    <div class="modal-body" style="gap:0">
+      <div class="check-row"><input type="checkbox" id="chk-title" checked><label for="chk-title">📰 Cím <small style="color:var(--txt3)">(alap)</small></label></div>
+      <div class="check-row"><input type="checkbox" id="chk-source"><label for="chk-source">📁 Rovat / kategória</label></div>
+      <div class="check-row"><input type="checkbox" id="chk-date"><label for="chk-date">📅 Dátum</label></div>
+      <div class="check-row"><input type="checkbox" id="chk-url"><label for="chk-url">🔗 URL</label></div>
+      <div class="check-row" style="border-bottom:none"><input type="checkbox" id="chk-word"><label for="chk-word">🔤 Teljes szó egyezés</label></div>
+      <p class="info" style="margin-top:8px">A kereséshez legalább 3 karakter kell. Az ékezetes betűk kis- és nagybetűs alakja is egyezik (pl. „őrült" = „ŐRÜLT").</p>
+    </div>
+  </div>
+</div>
+
+<!-- 🧠 ELLENŐRZÉS SZŰRŐ MODAL -->
+<div class="modal-overlay" id="tri-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2>🧠 Ellenőrzés</h2><button class="modal-close" data-close="tri-modal-overlay">✕</button></div>
+    <div class="modal-body" style="gap:0">
+      <div class="check-row"><input type="radio" name="tf-who" id="tf-who-ai" value="ai" checked><label for="tf-who-ai">🤖 AI-javaslatok – még nem döntöttem</label></div>
+      <div class="check-row" style="border-bottom:none"><input type="radio" name="tf-who" id="tf-who-mine" value="mine"><label for="tf-who-mine">✍️ Az én döntéseim (indoklás, összevetés az AI-val)</label></div>
+
+      <div id="tf-ai-part">
+        <div class="field-label" style="margin:12px 0 2px">AI-javaslat</div>
+        <div class="check-row"><input type="radio" name="tf-sug" id="tf-sug-all" value="all" checked><label for="tf-sug-all">Mind</label></div>
+        <div class="check-row"><input type="radio" name="tf-sug" id="tf-sug-del" value="torolni"><label for="tf-sug-del"><span class="sg del">🗑</span> törölni</label></div>
+        <div class="check-row" style="border-bottom:none"><input type="radio" name="tf-sug" id="tf-sug-read" value="olvasni"><label for="tf-sug-read"><span class="sg read">📖</span> olvasni</label></div>
+        <div class="field-label" style="margin:12px 0 6px">Közös biztosság (%)</div>
+        <div class="stepper"><span class="sl">-tól</span><button data-step="tf-from" data-d="-1">−</button><input type="number" id="tf-from" class="txt-input" min="0" max="100" step="1" inputmode="numeric"><button data-step="tf-from" data-d="1">+</button><span class="pc">%</span></div>
+        <div class="stepper" style="margin-top:6px"><span class="sl">-ig</span><button data-step="tf-to" data-d="-1">−</button><input type="number" id="tf-to" class="txt-input" min="0" max="100" step="1" inputmode="numeric"><button data-step="tf-to" data-d="1">+</button><span class="pc">%</span></div>
+        <div class="check-row"><input type="checkbox" id="tf-unsure"><label for="tf-unsure" id="tf-unsure-lbl">⚠ Csak a bizonytalanok</label></div>
+        <div class="check-row" style="border-bottom:none"><input type="checkbox" id="tf-pctsort" checked><label for="tf-pctsort">↑ A legbizonytalanabb elöl (% szerint)</label></div>
+      </div>
+
+      <div id="tf-mine-part" style="display:none">
+        <div class="field-label" style="margin:12px 0 2px">Az én döntésem (egyik sincs bejelölve = mind)</div>
+        <div class="check-row"><input type="checkbox" id="tf-dec-menteni"><label for="tf-dec-menteni">💙 menteni</label></div>
+        <div class="check-row"><input type="checkbox" id="tf-dec-olvasni"><label for="tf-dec-olvasni">📖 olvasni</label></div>
+        <div class="check-row" style="border-bottom:none"><input type="checkbox" id="tf-dec-torolni"><label for="tf-dec-torolni">🗑 törölni</label></div>
+        <div class="field-label" style="margin:12px 0 2px">🤖 AI</div>
+        <div class="check-row"><input type="radio" name="tf-ai" id="tf-ai-all" value="all" checked><label for="tf-ai-all">Mind</label></div>
+        <div class="check-row"><input type="radio" name="tf-ai" id="tf-ai-diff" value="diff"><label for="tf-ai-diff">⚠️ Az AI másként javasolta</label></div>
+        <div class="check-row"><input type="radio" name="tf-ai" id="tf-ai-same" value="same"><label for="tf-ai-same">✅ Az AI ugyanígy javasolta</label></div>
+        <div class="check-row"><input type="radio" name="tf-ai" id="tf-ai-none" value="none"><label for="tf-ai-none">Nincs AI-javaslat</label></div>
+        <div class="check-row" style="border-bottom:none"><input type="radio" name="tf-ai" id="tf-ai-ok" value="ai_ok"><label for="tf-ai-ok">🤖✔ AI döntötte, én jóváhagytam</label></div>
+        <div class="field-label" style="margin:12px 0 2px">Indoklás</div>
+        <div class="check-row" style="border-bottom:none"><input type="checkbox" id="tf-noreason"><label for="tf-noreason">✍️ Csak az indoklás nélküliek</label></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <div class="info" id="tf-sum" style="font-size:12px"></div>
+      <div class="row2">
+        <button class="big-btn2" id="tf-clear" style="flex:1">✨ Alap</button>
+        <button class="big-btn" id="tf-apply" style="flex:2">✔ Alkalmaz</button>
+      </div>
+      <div class="info">A ✔ gomb a kártya alján elfogadja az AI javaslatát (a te döntésed lesz). Indoklást itt is írhatsz; már eldöntött cikknél a 💾 Indoklás gomb csak azt menti.</div>
+    </div>
+  </div>
+</div>
+
+<!-- ROVAT MODAL -->
+<div class="modal-overlay" id="rovat-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2 id="rovat-title">📁 Rovat szűrő</h2><button class="modal-close" data-close="rovat-modal-overlay">✕</button></div>
+    <div class="modal-sub">
+      <div class="row2">
+        <input type="search" id="rovat-search" class="txt-input" placeholder="Keresés…" autocapitalize="off" autocomplete="off" spellcheck="false" style="flex:1">
+        <button class="rv-sort on" id="rovat-sort-n" title="Darabszám szerint">Db</button>
+        <button class="rv-sort" id="rovat-sort-az" title="ABC sorrend">A–Z</button>
+      </div>
+      <div class="rv-opts">
+        <label class="rv-opt"><input type="checkbox" id="rovat-excl"> Kivéve a kijelölteket</label>
+        <label class="rv-opt" id="rovat-new-row"><input type="checkbox" id="rovat-new"> 🟢 Csak új (el nem döntött)</label>
+      </div>
+    </div>
+    <div class="modal-body" style="gap:0;padding-top:0;padding-bottom:0"><div id="rovat-list"></div></div>
+    <div class="modal-foot">
+      <div class="info" id="rovat-sum" style="font-size:12px"></div>
+      <div class="row2">
+        <button class="big-btn2" id="rovat-clear" style="flex:1">✨ Mind</button>
+        <button class="big-btn" id="rovat-apply" style="flex:2">✔ Alkalmaz</button>
+      </div>
+      <div class="info">Névre koppintás: csak az a rovat. Jelölőnégyzettel több is választható, utána ✔ Alkalmaz.</div>
+    </div>
+  </div>
+</div>
+
+<!-- CÍMKÉK MODAL -->
+<div class="modal-overlay" id="tags-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2>🏷 Címkék szerkesztése</h2><button class="modal-close" data-close="tags-modal-overlay">✕</button></div>
+    <div class="modal-body">
+      <div id="tags-article-title"></div>
+      <div class="field-label">A cikk címkéi (vesszővel elválasztva) – 3 karaktertől javaslatok a megnyitott fájlok címkéiből</div>
+      <div class="row2">
+        <input type="text" id="tags-new-input" class="txt-input" placeholder="Vesszővel elválasztva..." style="flex:1" autocapitalize="off" autocomplete="off" spellcheck="false">
+        <button class="tags-save-btn" id="tags-save-btn">💾 Mentés</button>
+      </div>
+      <div class="tags-section-label" id="tags-suggest-info" style="display:none"></div>
+      <div class="tags-chips" id="tags-suggest"></div>
+      <p class="info">Mentéskor a címkék egységes alakra kerülnek (kisbetű, kivéve a betűszavakat; ismétlések és szélső jelek nélkül) – ugyanígy, mint a BM tisztításánál.</p>
+    </div>
+  </div>
+</div>
+
+<!-- 📚 BM-BE KÜLDÉS MODAL -->
+<div class="modal-overlay" id="export-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2>📚 Küldés a bm.db-be</h2><button class="modal-close" data-close="export-modal-overlay">✕</button></div>
+    <div class="modal-body">
+      <div class="box" id="exp-summary">–</div>
+      <button class="big-btn" id="exp-run-btn">📚 Küldés indítása</button>
+      <div class="box" id="exp-result" style="display:none"></div>
+      <p class="info">A hr.db 💙 és 📖 cikkei átkerülnek a bm.db-be (döntéssel, indoklással, címkékkel, védelemmel, AI-adatokkal). Ha a cikk már megvan a bm.db-ben, nem lesz másolat: a döntés, a védelem és a címkék frissülnek. A hr.db-ből a cikkek eltűnnek – az adataik a következő 📤 Laptopnak fájlba kerülnek, így a Triage is tud róluk.</p>
+    </div>
+  </div>
+</div>
+
+<!-- BEÁLLÍTÁSOK MODAL -->
+<div class="modal-overlay" id="settings-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2>⚙️ Beállítások</h2><button class="modal-close" data-close="settings-modal-overlay">✕</button></div>
+    <div class="modal-body">
+      <div class="section">
+        <h3>📂 Adatbázisok a telefonon</h3>
+        <div class="box" id="perm-box">Engedély állapota: ellenőrzés…</div>
+        <button class="big-btn2" id="perm-btn" style="display:none">🔑 Engedély megadása</button>
+        <div class="field-label">📰 hr.db – a Hír-Radar cikkei</div>
+        <input type="text" id="path-hr" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+        <div class="field-label">📚 bm.db – a könyvjelzők</div>
+        <input type="text" id="path-bm" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+        <div class="field-label">🏹 hb.db – a HunterBot gyűjtése (nem kötelező)</div>
+        <input type="text" id="path-hb" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+        <div class="check-row" style="border-bottom:none"><input type="checkbox" id="open-hb"><label for="open-hb" style="font-size:14px">🏹 A hb.db-t is nyissa meg</label></div>
+        <button class="big-btn" id="paths-save-btn">💾 Mentés és adatbázisok újranyitása</button>
+        <button class="big-btn2" id="paths-default-btn">↩ Alapértelmezett útvonalak</button>
+        <div class="info" id="db-status-info"></div>
+      </div>
+
+      <div class="section">
+        <h3>📦 Csere a laptoppal</h3>
+        <div class="box" id="csere-info">–</div>
+        <button class="big-btn" id="csere-in-btn" disabled>📥 Telefonra csomag beolvasása</button>
+        <button class="big-btn blue2" id="csere-out-btn" disabled>📤 Laptopnak fájl készítése</button>
+        <div class="box" id="csere-result" style="display:none;white-space:pre-wrap"></div>
+        <div class="info">📥 A Triage telefonra_….db csomagjait a Cikkek/Csere mappából olvassa be: új cikkek és AI-javaslatok. A te döntéseidet soha nem írja felül, és a már eltávolított cikkeket nem hozza vissza. Beolvasás után a fájl a Csere/beolvasva mappába kerül.<br>📤 A laptopnak_….db fájlba a legutóbbi 📤 óta hozott döntéseid kerülnek (indoklással), és a véglegesen törölt / BM-be küldött cikkek adatai. Csak a hr.db-ből.</div>
+      </div>
+
+      <div class="section">
+        <h3>🤖 AI-javaslatok</h3>
+        <div class="field-label">Bizonytalan, ha a közös biztosság ennyi % alatt van</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input type="number" id="ai-limit" class="txt-input" min="0" max="100" step="1" inputmode="numeric" style="flex:1;min-width:0">
+          <button class="big-btn2" id="ai-limit-apply" style="flex:1;margin:0">✔ Alkalmaz</button>
+        </div>
+        <div class="info">Alapértelmezés: 70%. A 🧠 Ellenőrzésben ezek külön szűrhetők, és a kártyán „⚠ bizonytalan” jelet kapnak. Közös %: ha mindhárom AI egyetért, az átlaguk; ha 2:1, a többség átlaga × ⅔.</div>
+
+        <div class="bulk-box read">
+          <h4>📖 Olvasásra javasoltak jóváhagyása (<span class="act-db">hr.db</span>)</h4>
+          <div class="stepper"><span class="sl">-tól</span><button data-step="bulk-read-from" data-d="-1">−</button><input type="number" id="bulk-read-from" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-read-from" data-d="1">+</button><span class="pc">%</span></div>
+          <div class="stepper"><span class="sl">-ig</span><button data-step="bulk-read-to" data-d="-1">−</button><input type="number" id="bulk-read-to" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-read-to" data-d="1">+</button><span class="pc">%</span></div>
+          <button class="big-btn2" id="bulk-read-view" disabled>👁 Szúrópróba: ezek megnézése</button>
+          <button class="big-btn blue2" id="bulk-read-run" disabled>📖 Jóváhagyom (olvasni)</button>
+        </div>
+
+        <div class="bulk-box del">
+          <h4>🗑 Törlésre javasoltak jóváhagyása (<span class="act-db">hr.db</span>)</h4>
+          <div class="stepper"><span class="sl">-tól</span><button data-step="bulk-del-from" data-d="-1">−</button><input type="number" id="bulk-del-from" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-del-from" data-d="1">+</button><span class="pc">%</span></div>
+          <div class="stepper"><span class="sl">-ig</span><button data-step="bulk-del-to" data-d="-1">−</button><input type="number" id="bulk-del-to" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-del-to" data-d="1">+</button><span class="pc">%</span></div>
+          <button class="big-btn2" id="bulk-del-view" disabled>👁 Szúrópróba: ezek megnézése</button>
+          <button class="big-btn danger" id="bulk-del-run" disabled>🗑 Jóváhagyom és törlöm</button>
+        </div>
+        <div class="info">Csak a még eldöntetlen, nem védett cikkekre vonatkozik. A jóváhagyott cikkek „AI döntötte, te jóváhagytad” jelet kapnak – a Triage ezeket kisebb súllyal veszi figyelembe, mint a saját döntéseidet. A 🗑 jóváhagyás után a cikkek azonnal véglegesen törlődnek (előtte biztonsági mentés; az adataik a 📤 Laptopnak fájlba kerülnek). 100–100 = csak a 100%-osak.</div>
+      </div>
+
+      <div class="section danger-sec">
+        <h3>🗑 Saját törlésre jelöltjeim</h3>
+        <button class="big-btn danger" id="del-all-btn">🗑 Saját törlésre jelöltjeim végleges törlése</button>
+        <div class="info">Véglegesen törli a(z) <span class="act-db">hr.db</span> 🗑 cikkeit (a védetteket kihagyja). Előtte biztonsági mentés készül; a döntéseid indoklással a következő 📤 Laptopnak fájlba kerülnek, a telefonon csak az azonosítójuk marad („látott” lista), hogy ne jöjjenek vissza.</div>
+      </div>
+
+      <div class="section">
+        <h3>📄 MHTML-mentés (Vivaldi MHTML Mentő)</h3>
+        <div class="field-label">Az MHTML fájlok mappája – ha egy cikkhez van ilyen fájl, a 📄 gomb azt nyitja meg</div>
+        <input type="text" id="path-mhtml" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+        <button class="big-btn2" id="mhtml-path-save-btn">💾 Mappa mentése</button>
+        <div class="check-row" style="border-bottom:none"><input type="checkbox" id="mhtml-only-missing" checked><label for="mhtml-only-missing" style="font-size:14px">Csak azok, amelyekhez még nincs MHTML fájl</label></div>
+        <div class="box" id="mhtml-summary">–</div>
+        <button class="big-btn" id="mhtml-list-btn" disabled>📄 Lista kiírása</button>
+        <div class="box" id="mhtml-result" style="display:none"></div>
+        <div class="info">A listába minden 💙, 📖 és 🛡 cikk kerül a hr.db-ből és a bm.db-ből (sor: azonosító|dátum|cím|webcím), a Cikkek mappába, mhtml_lista_….txt néven. A fájlnevekben az azonosító (…_idHR…_) alapján a telefon megtalálja őket.</div>
+      </div>
+
+      <div class="section">
+        <h3>🔀 Összevonás és duplikációk (<span class="act-db">hr.db</span>)</h3>
+        <button class="big-btn" id="merge-open-btn">🔀 Összevonás egy másik ugyanilyen fájllal…</button>
+        <button class="big-btn2" id="dup-open-btn">👯 Duplikációk keresése…</button>
+        <div class="info">Mindkettő a fejlécben kiválasztott (📰/📚/🏹) adatbázisra vonatkozik.</div>
+      </div>
+
+      <div class="section">
+        <h3>💾 Biztonsági mentés</h3>
+        <div class="check-row" style="border-bottom:none"><input type="checkbox" id="autobackup"><label for="autobackup" style="font-size:14px">Naponta egyszer automatikus mentés indításkor (hr.db, bm.db → Cikkek/Mentes, a legutóbbi 2 marad)</label></div>
+        <button class="big-btn2" id="backup-now-btn">💾 Mentés most</button>
+      </div>
+
+      <div class="section">
+        <h3>🛡 Véletlen dupla érintés ellen</h3>
+        <div class="field-label">Ugyanaz az alsó gomb ennyi másodperc múlva nyomható újra</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input type="number" id="btn-lock-sec" class="txt-input" min="0" max="10" step="0.5" inputmode="decimal" style="flex:1;min-width:0">
+          <button class="big-btn2" id="btn-lock-apply" style="flex:1;margin:0">✔ Alkalmaz</button>
+        </div>
+        <div class="info">Alapértelmezés: 2 mp. Közben a gomb halványabb. Másik gomb azonnal nyomható. 0 = kikapcsolva.</div>
+      </div>
+
+      <div class="section">
+        <h3>🔧 Védett és törlésre jelölt cikkek</h3>
+        <button class="big-btn2" id="fix-prot-btn" disabled>🔧 Javítás</button>
+        <div class="info">Védett cikk nem lehet egyben 🗑 is. Ha mégis van ilyen, a javítás leveszi a törlés-jelet (a védelem marad).</div>
+      </div>
+
+      <p class="info" style="font-size:11px">Színek – hex kód: #rrggbb – pl. #ff5a5a (piros), #4acd8d (zöld), #e8b64a (narancs), #b085f5 (lila)</p>
+      <div class="color-row"><label>Nav gombok ikonjai<br><small style="color:var(--txt3)">⬆⬇🔀↩▲▼</small></label><input type="text" id="col-nav"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-nav"></div></div>
+      <div class="color-row"><label>Címke chipek keret+betű</label><input type="text" id="col-tag"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-tag"></div></div>
+      <div class="color-row"><label>Rovat chip keret+betű</label><input type="text" id="col-domain" class="hex-input" placeholder="#4a9eff"><div class="col-preview" id="prev-domain"></div></div>
+      <div class="color-row"><label>Dátum chip keret+betű</label><input type="text" id="col-date"   class="hex-input" placeholder="#6b7289"><div class="col-preview" id="prev-date"></div></div>
+      <div class="color-row"><label>Cím betűszíne</label><input type="text" id="col-title"  class="hex-input" placeholder="#e8eaf0"><div class="col-preview" id="prev-title"></div></div>
+      <div class="color-row"><label>URL szín</label><input type="text" id="col-url"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-url"></div></div>
+      <div class="color-row"><label>Számok színe<br><small style="color:var(--txt3)">Statisztika sáv</small></label><input type="text" id="col-stats"  class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-stats"></div></div>
+      <div class="color-apply-row">
+        <button class="color-apply-btn" id="color-apply-btn">✅ Alkalmaz</button>
+        <button class="color-reset-btn" id="color-reset-btn">↩ Alapért.</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ÖSSZEVONÁS MODAL -->
+<div class="modal-overlay" id="merge-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2>🔀 Összevonás: <span id="merge-target">–</span></h2><button class="modal-close" data-close="merge-modal-overlay">✕</button></div>
+    <div class="modal-body">
+      <div class="field-label">A másik fájl mappája a telefonon</div>
+      <input type="text" id="merge-dir" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+      <div class="field-label">A másik fájl neve (ugyanilyen felépítésű)</div>
+      <input type="text" id="merge-file" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+      <button class="big-btn2" id="merge-scan-btn">🔎 Fájl keresése</button>
+      <div class="check-row mg-file" style="border-bottom:none"><input type="checkbox" id="mg-file-chk" disabled><label for="mg-file-chk"><span id="mg-file-name">–</span><small id="mgst-file">–</small></label></div>
+      <div class="field-label">Ha egy közös cikk leíró mezői (cím, kategória, jegyzet…) eltérnek, melyik oldal értéke maradjon? (A címkék, a védelem és a döntések mindkét oldalról egyesülnek.)</div>
+      <div style="display:flex;flex-direction:column">
+        <div class="check-row"><input type="radio" name="mg-prim" id="mg-prim-own" value="own" checked><label for="mg-prim-own">📱 A megnyitott fájlé</label></div>
+        <div class="check-row" style="border-bottom:none"><input type="radio" name="mg-prim" id="mg-prim-other" value="other"><label for="mg-prim-other">📂 A másik fájlé</label></div>
+      </div>
+      <button class="big-btn2" id="merge-preview-btn" disabled>📋 Előnézet</button>
+      <div class="box mg-line" id="merge-preview" style="display:none"></div>
+      <button class="big-btn" id="merge-run-btn" disabled>✅ Összevonás indítása</button>
+      <div class="box" id="merge-result" style="display:none"><div id="merge-log"></div></div>
+      <p class="info">A megnyitott adatbázisba ír; a másik fájlt nem módosítja. Indítás előtt másolat készül a mappa <b>mentes</b> almappájába (a legutóbbi 2 marad). Szabályok: az újabb döntés nyer, egyezésnél törölni &gt; olvasni &gt; menteni; a védelem „vagy”; védett cikk nem lehet törölni; a címkék egyesülnek és tisztulnak; a „látott” (véglegesen törölt) cikkek egyik oldalról sem jönnek vissza.</p>
+    </div>
+  </div>
+</div>
+
+<!-- DUPLIKÁCIÓK MODAL -->
+<div class="modal-overlay" id="dup-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2>👯 Duplikációk</h2><button class="modal-close" data-close="dup-modal-overlay">✕</button></div>
+    <div class="modal-body">
+      <div class="dup-btnrow">
+        <button class="big-btn2" id="dup-slash">1. Slash eltérés („/” a végén)<span id="dup-cnt-slash"></span></button>
+        <button class="big-btn2" id="dup-param">2. Paraméter eltérés (?…)<span id="dup-cnt-param"></span></button>
+      </div>
+      <div class="field-label">3. Kombinált: azonos domain, egyező kezdet és legfeljebb ennyi karakter hosszeltérés</div>
+      <div class="row2">
+        <div style="flex:1"><div class="field-label" style="margin-bottom:4px">Kezdet (karakter)</div><input type="number" id="dup-prefix" class="txt-input" min="0" step="1" inputmode="numeric"></div>
+        <div style="flex:1"><div class="field-label" style="margin-bottom:4px">Hossz eltérés</div><input type="number" id="dup-len" class="txt-input" min="0" step="1" inputmode="numeric"></div>
+      </div>
+      <button class="big-btn2" id="dup-comb">3. Kombinált keresés<span id="dup-cnt-combined"></span></button>
+      <div class="box" id="dup-sum">Válassz keresést.</div>
+      <div id="dup-results" style="display:flex;flex-direction:column;gap:10px"></div>
+      <div id="dup-nav" style="display:none"><button class="big-btn2" id="dup-prev">◀</button><span id="dup-page">1 / 1</span><button class="big-btn2" id="dup-next">▶</button></div>
+      <p class="info">Semmit nem töröl magától. A 🗑 Törlés az adott sort törli: a megmaradó cikk megkapja a címkéit, a védelmét és a döntését, a törölt azonosítója a „látott” listára kerül.</p>
+    </div>
+  </div>
+</div>
+
+<!-- MEGOSZTÁS MODAL (URL import) -->
+<div class="modal-overlay" id="share-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2>➕ Cikk hozzáadása</h2><button class="modal-close" data-close="share-modal-overlay">✕</button></div>
+    <div class="modal-body">
+      <div class="field-label">Hova?</div>
+      <select id="share-db" class="txt-input"></select>
+      <div class="field-label">Webcím</div>
+      <input type="text" id="share-url" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+      <div class="field-label">Cím</div>
+      <input type="text" id="share-title" class="txt-input" autocomplete="off">
+      <div class="field-label">Rovat / kategória</div>
+      <input type="text" id="share-source" class="txt-input" autocomplete="off">
+      <div style="display:flex;flex-direction:column">
+        <div class="check-row"><input type="radio" name="share-st" id="share-marked" value="menteni" checked><label for="share-marked">💙 Menteni</label></div>
+        <div class="check-row"><input type="radio" name="share-st" id="share-reading" value="olvasni"><label for="share-reading">📖 Olvasni</label></div>
+        <div class="check-row" style="border-bottom:none"><input type="checkbox" id="share-prot"><label for="share-prot">🛡 Védett</label></div>
+      </div>
+      <div class="field-label">Miért? (opcionális)</div>
+      <textarea id="share-reason" class="txt-input" placeholder="Indoklás…"></textarea>
+      <div class="box no" id="share-dup" style="display:none"></div>
+      <button class="big-btn" id="share-save-btn">💾 Hozzáadás</button>
+      <button class="big-btn2" data-close="share-modal-overlay">Mégse</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
