@@ -54,15 +54,15 @@ body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:var(--txt)}
 #header h1{font-size:14px;font-weight:700;flex:1;min-width:0}
 #header h1 small{display:block;font-size:10px;font-weight:400;color:var(--txt3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #header h1 #ver{font-size:10px;font-weight:400;color:var(--txt3)}
-.hb{background:#000;border:1px solid rgba(255,255,255,0.3);color:var(--txt);border-radius:var(--r2);padding:7px 10px;font-size:13px;font-weight:500;flex-shrink:0;white-space:nowrap}
-body.light .hb{background:#fff;border-color:rgba(0,0,0,0.25)}
+.hb{background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.3));color:var(--txt);border-radius:var(--r2);padding:7px 10px;font-size:13px;font-weight:500;flex-shrink:0;white-space:nowrap}
+body.light .hb{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.25))}
 .hb.primary,body.light .hb.primary{background:var(--blue);border-color:var(--blue);color:#fff}
 .hb:active{opacity:.7}
 
 /* ── SOROK ── */
 #nav-row,#mode-row{background:var(--bg2);border-bottom:1px solid var(--border);padding:5px 10px;flex-shrink:0;display:flex;gap:5px}
-.nb{flex:1;background:#000;border:1px solid rgba(255,255,255,0.28);color:var(--nav-icon-color);border-radius:var(--r2);padding:8px 4px;font-size:17px;text-align:center;line-height:1}
-body.light .nb{background:#fff;border-color:rgba(0,0,0,0.22)}
+.nb{flex:1;background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.28));color:var(--nav-icon-color);border-radius:var(--r2);padding:8px 4px;font-size:17px;text-align:center;line-height:1}
+body.light .nb{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22))}
 .nb.on        {background:var(--blue2);  border-color:var(--blue);  color:var(--blue)!important}
 .nb.on-green  {background:var(--green2); border-color:var(--green); color:var(--green)!important}
 .nb.on-amber  {background:var(--amber2); border-color:var(--amber); color:var(--amber)!important}
@@ -77,8 +77,8 @@ body.light .nb{background:#fff;border-color:rgba(0,0,0,0.22)}
 
 /* ── KERESÉS ── */
 #search-row{background:var(--bg2);border-bottom:1px solid var(--border);padding:6px 10px;flex-shrink:0;display:flex;gap:6px;align-items:center}
-#search-wrap{flex:1;display:flex;align-items:center;background:#000;border:1px solid rgba(255,255,255,0.25);border-radius:var(--r2);overflow:hidden;min-width:0}
-body.light #search-wrap{background:#fff;border-color:rgba(0,0,0,0.2)}
+#search-wrap{flex:1;display:flex;align-items:center;background:#000;border:1px solid var(--field-border,rgba(255,255,255,0.25));border-radius:var(--r2);overflow:hidden;min-width:0}
+body.light #search-wrap{background:#fff;border-color:var(--field-border,rgba(0,0,0,0.2))}
 #search-input{flex:1;background:transparent;border:none;color:var(--txt);padding:7px 10px;font-size:16px;outline:none;min-width:0}
 #search-input::placeholder{color:var(--txt3)}
 #search-clear{background:none;border:none;color:#ff5a5a;padding:0 10px;font-size:16px;line-height:1;flex-shrink:0;display:none}
@@ -103,10 +103,10 @@ body.light .tag-chip{background:#fff}
 .card-url{font-size:11px;color:var(--url-color);word-break:break-all;overflow-wrap:break-word;line-height:1.5}
 #card-tri{margin:0 0 12px;display:flex;flex-direction:column;gap:6px}
 #card-tri:empty{display:none}
-.tri-box{font-size:12px;line-height:1.55;color:var(--txt2);background:var(--bg3);border:1px solid var(--border2);border-radius:var(--r2);padding:8px 10px;overflow-wrap:break-word;white-space:pre-wrap}
+.tri-box{font-size:12px;line-height:1.55;color:var(--txt2);background:var(--bg3);border:1px solid var(--box-border,var(--border2));border-radius:var(--r2);padding:8px 10px;overflow-wrap:break-word;white-space:pre-wrap}
 .tri-box b{color:var(--txt)}
-.tri-box.ai{border-color:var(--purple)}
-#card-ai{margin:0 0 12px;padding:10px 12px;background:var(--bg3);border:1px solid var(--border2);border-left:3px solid var(--purple);border-radius:var(--r2)}
+.tri-box.ai{border-color:var(--box-border,var(--purple))}
+#card-ai{margin:0 0 12px;padding:10px 12px;background:var(--bg3);border:1px solid var(--box-border,var(--border2));border-left:3px solid var(--purple);border-radius:var(--r2)}
 .ai-cat{font-size:12px;font-weight:600;color:var(--txt2);margin-bottom:6px}
 .ai-note{font-size:14px;line-height:1.55;color:var(--txt);overflow-wrap:break-word}
 .ai-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
@@ -120,18 +120,18 @@ body.light .tag-chip{background:#fff}
 #reason-wrap{flex-shrink:0;border-top:1px solid var(--border);background:var(--bg2);padding:6px 10px 6px}
 #reason-row{display:flex;align-items:center;gap:8px;margin-bottom:5px}
 #reason-label{font-size:12px;color:var(--txt3);flex:1}
-#btn-tag{background:#000;border:1px solid rgba(255,255,255,0.28);color:var(--tag-chip-color);border-radius:var(--r2);padding:5px 12px;font-size:13px;font-weight:600;flex-shrink:0;white-space:nowrap}
-body.light #btn-tag{background:#fff;border-color:rgba(0,0,0,0.22)}
+#btn-tag{background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.28));color:var(--tag-chip-color);border-radius:var(--r2);padding:5px 12px;font-size:13px;font-weight:600;flex-shrink:0;white-space:nowrap}
+body.light #btn-tag{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22))}
 #btn-tag:active{opacity:.7}
-#reason-input{width:100%;background:#000;border:1px solid rgba(255,255,255,0.25);border-radius:var(--r2);color:var(--txt);padding:8px 10px;font-size:16px;font-family:inherit;resize:none;outline:none;height:58px;display:block}
-body.light #reason-input{background:#fff;border-color:rgba(0,0,0,0.2)}
+#reason-input{width:100%;background:#000;border:1px solid var(--field-border,rgba(255,255,255,0.25));border-radius:var(--r2);color:var(--txt);padding:8px 10px;font-size:16px;font-family:inherit;resize:none;outline:none;height:58px;display:block}
+body.light #reason-input{background:#fff;border-color:var(--field-border,rgba(0,0,0,0.2))}
 #reason-input:focus{border-color:var(--blue)}
 #reason-input::placeholder{color:var(--txt3);font-size:14px}
 
 /* ── ALSÓ GOMBSOR ── */
 #bottom-bar{background:var(--bg2);border-top:1px solid var(--border);padding:8px 10px;padding-bottom:calc(8px + var(--sab));flex-shrink:0;display:flex;gap:5px}
-.actbtn{flex:1;border:1px solid rgba(255,255,255,0.28);border-radius:8px;height:54px;font-size:24px;display:flex;align-items:center;justify-content:center;-webkit-user-select:none;user-select:none}
-body.light .actbtn{border-color:rgba(0,0,0,0.2)}
+.actbtn{flex:1;border:1px solid var(--act-border,rgba(255,255,255,0.28));border-radius:8px;height:54px;font-size:24px;display:flex;align-items:center;justify-content:center;-webkit-user-select:none;user-select:none}
+body.light .actbtn{border-color:var(--act-border,rgba(0,0,0,0.2))}
 .actbtn.open{background:var(--green2);color:var(--green)}
 .actbtn.prot{background:var(--purple2);color:var(--purple)}
 .actbtn.prot.on{background:var(--purple);color:#fff}
@@ -330,7 +330,7 @@ select.txt-input{appearance:auto}
     <button class="nb mb" id="btn-mode-saved" title="Menteni (💙)"><span class="mi">💙</span><b class="mn" id="stat-marked">–</b></button>
     <button class="nb mb" id="btn-mode-read"  title="Olvasni"><span class="mi">📖</span><b class="mn" id="stat-read">–</b></button>
     <button class="nb mb" id="btn-mode-del"   title="Törölni"><span class="mi">🗑</span><b class="mn" id="stat-del">–</b></button>
-    <button class="nb mb on" id="btn-mode-all" title="Mind: új + 💙 + 📖; a szám az eldöntetleneké"><span class="mi">✨</span><b class="mn" id="stat-seen">–</b></button>
+    <button class="nb mb on" id="btn-mode-all" title="Mind: új + 💙 + 📖 (a szám ezek összege)"><span class="mi">✨</span><b class="mn" id="stat-seen">–</b></button>
   </div>
 
   <!-- STATISZTIKA -->
@@ -614,6 +614,11 @@ select.txt-input{appearance:auto}
       <div class="color-row"><label>Cím betűszíne</label><input type="text" id="col-title"  class="hex-input" placeholder="#e8eaf0"><div class="col-preview" id="prev-title"></div></div>
       <div class="color-row"><label>URL szín</label><input type="text" id="col-url"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-url"></div></div>
       <div class="color-row"><label>Számok színe<br><small style="color:var(--txt3)">Statisztika sáv</small></label><input type="text" id="col-stats"  class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-stats"></div></div>
+      <p class="info" style="font-size:11px;margin-top:6px">Keretek – üres mező = az alap (halvány) keret. A bekapcsolt gombok a saját színüket kapják.</p>
+      <div class="color-row"><label>Felső gombok kerete<br><small style="color:var(--txt3)">fejléc, ⚙️↩↓🔀📁, mód-gombok, Cím ▾, címke</small></label><input type="text" id="col-btnb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-btnb"></div></div>
+      <div class="color-row"><label>Alsó nagy gombok kerete<br><small style="color:var(--txt3)">🌐 🛡 📖 💙 🗑 ✔</small></label><input type="text" id="col-actb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-actb"></div></div>
+      <div class="color-row"><label>Mezők kerete<br><small style="color:var(--txt3)">keresés, indoklás</small></label><input type="text" id="col-fieldb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-fieldb"></div></div>
+      <div class="color-row"><label>Dobozok kerete<br><small style="color:var(--txt3)">összefoglaló, döntés, AI-vélemény</small></label><input type="text" id="col-boxb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-boxb"></div></div>
       <div class="color-apply-row">
         <button class="color-apply-btn" id="color-apply-btn">✅ Alkalmaz</button>
         <button class="color-reset-btn" id="color-reset-btn">↩ Alapért.</button>

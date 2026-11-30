@@ -295,20 +295,29 @@ $('theme-btn').onclick = () => {
 };
 
 // ── színek ──────────────────────────────────────────────────────────────────────
-const COLOR_DEFAULTS = { navIcon: '#9aa0b8', tagChip: '#9aa0b8', domainChip: '#4a9eff', dateChip: '#6b7289', titleColor: '#e8eaf0', urlColor: '#9aa0b8', statsColor: '#9aa0b8' };
-const COLOR_INPUT_MAP = { nav: 'navIcon', tag: 'tagChip', domain: 'domainChip', date: 'dateChip', title: 'titleColor', url: 'urlColor', stats: 'statsColor' };
-const CSS_VARS = { navIcon: '--nav-icon-color', tagChip: '--tag-chip-color', domainChip: '--domain-chip-color', dateChip: '--date-chip-color', titleColor: '--title-color', urlColor: '--url-color', statsColor: '--stats-color' };
+// a keret-színeknél az üres érték = az alap (halvány, témától függő) keret
+const COLOR_DEFAULTS = { navIcon: '#9aa0b8', tagChip: '#9aa0b8', domainChip: '#4a9eff', dateChip: '#6b7289', titleColor: '#e8eaf0', urlColor: '#9aa0b8', statsColor: '#9aa0b8',
+  btnBorder: '', actBorder: '', fieldBorder: '', boxBorder: '' };
+const COLOR_INPUT_MAP = { nav: 'navIcon', tag: 'tagChip', domain: 'domainChip', date: 'dateChip', title: 'titleColor', url: 'urlColor', stats: 'statsColor',
+  btnb: 'btnBorder', actb: 'actBorder', fieldb: 'fieldBorder', boxb: 'boxBorder' };
+const CSS_VARS = { navIcon: '--nav-icon-color', tagChip: '--tag-chip-color', domainChip: '--domain-chip-color', dateChip: '--date-chip-color', titleColor: '--title-color', urlColor: '--url-color', statsColor: '--stats-color',
+  btnBorder: '--btn-border', actBorder: '--act-border', fieldBorder: '--field-border', boxBorder: '--box-border' };
+const PREV_DEFAULT = '#4a4f63';
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const prevColor = v => (HEX.test(v || '') ? v : PREV_DEFAULT);
 function getStoredColors() {
   try { return Object.assign({}, COLOR_DEFAULTS, JSON.parse(lsGet('ck_colors', '{}'))); }
   catch { return { ...COLOR_DEFAULTS }; }
 }
 function applyColors(c) {
   const r = document.documentElement.style;
-  Object.entries(CSS_VARS).forEach(([k, v]) => r.setProperty(v, c[k] || COLOR_DEFAULTS[k]));
+  Object.entries(CSS_VARS).forEach(([k, v]) => {
+    const val = c[k] || COLOR_DEFAULTS[k];
+    if (val) r.setProperty(v, val); else r.removeProperty(v);
+  });
 }
-const HEX = /^#[0-9a-fA-F]{6}$/;
 Object.keys(COLOR_INPUT_MAP).forEach(k => {
-  $('col-' + k).addEventListener('input', () => { const v = $('col-' + k).value.trim(); if (HEX.test(v)) $('prev-' + k).style.background = v; });
+  $('col-' + k).addEventListener('input', () => { const v = $('col-' + k).value.trim(); if (HEX.test(v) || !v) $('prev-' + k).style.background = prevColor(v); });
 });
 $('color-apply-btn').onclick = () => {
   const c = {};
@@ -317,7 +326,7 @@ $('color-apply-btn').onclick = () => {
 };
 $('color-reset-btn').onclick = () => {
   lsDel('ck_colors'); applyColors(COLOR_DEFAULTS);
-  Object.entries(COLOR_INPUT_MAP).forEach(([k, key]) => { $('col-' + k).value = COLOR_DEFAULTS[key]; $('prev-' + k).style.background = COLOR_DEFAULTS[key]; });
+  Object.entries(COLOR_INPUT_MAP).forEach(([k, key]) => { $('col-' + k).value = COLOR_DEFAULTS[key]; $('prev-' + k).style.background = prevColor(COLOR_DEFAULTS[key]); });
   toast('↩ Alapértelmezett színek visszaállítva');
 };
 
@@ -465,7 +474,7 @@ async function showSettings() {
   $('open-hb').checked = lsGet('ck_open_hb') === '1';
   $('autobackup').checked = lsGet('ck_autobackup', '1') === '1';
   const c = getStoredColors();
-  Object.entries(COLOR_INPUT_MAP).forEach(([k, key]) => { $('col-' + k).value = c[key]; $('prev-' + k).style.background = c[key]; });
+  Object.entries(COLOR_INPUT_MAP).forEach(([k, key]) => { $('col-' + k).value = c[key]; $('prev-' + k).style.background = prevColor(c[key]); });
   $('btn-lock-sec').value = btnLockMs / 1000;
   $('ai-limit').value = aiLimit;
   $('mhtml-result').style.display = 'none';
@@ -602,7 +611,7 @@ async function refreshStats() {
     let exp = 0;
     if (DBS.hr.open) exp = await qVal('hr', "SELECT COUNT(*) FROM bookmarks WHERE decision IN ('menteni', 'olvasni')");
     if (tok !== statsTok) return;
-    $('stat-total').textContent = fmt(total); $('stat-seen').textContent = fmt(by[''] || 0);
+    $('stat-total').textContent = fmt(total); $('stat-seen').textContent = fmt((by[''] || 0) + (by.olvasni || 0) + (by.menteni || 0));
     $('stat-marked').textContent = fmt(by.menteni || 0); $('stat-read').textContent = fmt(by.olvasni || 0);
     $('stat-del').textContent = fmt(by.torolni || 0); $('stat-prot').textContent = fmt(prot);
     const [aiN, aiUnsure] = ai.length ? ai[0] : [0, 0];

@@ -1,4 +1,4 @@
-# Cikkek – v1.0
+# Cikkek – v1.1
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -64,6 +64,9 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 AppId: `hu.norbi.cikkek` – külön app, a Hír-Radar Mobil és a BM Mobil mellett is fut.
 
 ## Verziók
+
+- **v1.1** – a ✨ alatti szám a ✨ lista darabszáma (új + 💙 + 📖); új színbeállítások: felső gombok, alsó nagy gombok,
+  mezők (keresés, indoklás) és dobozok kerete (üres = alap).
 
 - **v1.0** – első kiadás: hr.db + bm.db (+ hb.db) együtt, 🧠 Ellenőrzés AI-véleményekkel, tömeges AI-jóváhagyás,
   📥/📤 csere a laptoppal, 📚 BM-be küldés, összevonás, duplikációk, MHTML, napi mentés.

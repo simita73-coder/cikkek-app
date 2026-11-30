@@ -1,6 +1,6 @@
 {
   "name": "cikkek-app",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Cikkek – a Hír-Radar és a Bookmark Manager közös telefonos appja (bm.db + hr.db, közös felépítés)",
   "scripts": {
