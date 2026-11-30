@@ -305,13 +305,14 @@ select.txt-input{appearance:auto}
     <button class="hb primary" id="export-btn" title="A 💙 és 📖 cikkek átküldése a bm.db-be">📚 <span id="exp-count">0</span></button>
   </div>
 
-  <!-- 1. gombsor: beállítások | visszavonás | rendezés | véletlen | rovat -->
+  <!-- 1. gombsor: beállítások | visszavonás | rendezés | véletlen | rovat | hiányzó adat -->
   <div id="nav-row">
     <button class="nb" id="btn-colors"  title="Beállítások">⚙️</button>
     <button class="nb" id="btn-undo"    title="Visszavonás">↩</button>
     <button class="nb" id="btn-sort"    title="Dátum szerinti sorrend">⬇</button>
     <button class="nb" id="btn-shuffle" title="Véletlen sorrend">🔀</button>
     <button class="nb" id="btn-rovat"   title="Rovat szűrő">📁</button>
+    <button class="nb" id="btn-miss"    title="Hiányzó adat szűrő">❓</button>
   </div>
 
   <!-- KERESÉS -->
@@ -389,11 +390,39 @@ select.txt-input{appearance:auto}
     <div class="modal-hdr"><h2>🔍 Miben keressen?</h2><button class="modal-close" data-close="search-modal-overlay">✕</button></div>
     <div class="modal-body" style="gap:0">
       <div class="check-row"><input type="checkbox" id="chk-title" checked><label for="chk-title">📰 Cím <small style="color:var(--txt3)">(alap)</small></label></div>
+      <div class="check-row"><input type="checkbox" id="chk-tags" checked><label for="chk-tags">🏷 Címkék <small style="color:var(--txt3)">(alap)</small></label></div>
       <div class="check-row"><input type="checkbox" id="chk-source"><label for="chk-source">📁 Rovat / kategória</label></div>
+      <div class="check-row"><input type="checkbox" id="chk-domain"><label for="chk-domain">🌐 Domain</label></div>
       <div class="check-row"><input type="checkbox" id="chk-date"><label for="chk-date">📅 Dátum</label></div>
       <div class="check-row"><input type="checkbox" id="chk-url"><label for="chk-url">🔗 URL</label></div>
+      <div class="check-row"><input type="checkbox" id="chk-note"><label for="chk-note">📝 AI jegyzet <small style="color:var(--txt3)">(lassabb)</small></label></div>
       <div class="check-row" style="border-bottom:none"><input type="checkbox" id="chk-word"><label for="chk-word">🔤 Teljes szó egyezés</label></div>
-      <p class="info" style="margin-top:8px">A kereséshez legalább 3 karakter kell. Az ékezetes betűk kis- és nagybetűs alakja is egyezik (pl. „őrült" = „ŐRÜLT").</p>
+      <p class="info" style="margin-top:8px">A kereséshez legalább 3 karakter kell. Az ékezetes betűk kis- és nagybetűs alakja is egyezik (pl. „őrült" = „ŐRÜLT"). A bejelölés megmarad.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ❓ HIÁNYZÓ ADAT SZŰRŐ MODAL -->
+<div class="modal-overlay" id="miss-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2>❓ Hiányzó adat szűrő</h2><button class="modal-close" data-close="miss-modal-overlay">✕</button></div>
+    <div class="modal-body" style="gap:0">
+      <p class="info" style="margin:0 0 6px">Jelöld be, melyik adat hiányzik (üres) a keresett cikkekből. Az épp kiválasztott módra (✨ 💙 📖 🛡 …) rakódik rá. A törlésre jelölteket nem mutatja (csak a 🗑 módban).</p>
+      <div class="check-row"><input type="checkbox" id="ms-tags"><label for="ms-tags">🏷 Nincs címke</label></div>
+      <div class="check-row"><input type="checkbox" id="ms-note"><label for="ms-note">🤖 Nincs tartalom (AI jegyzet)</label></div>
+      <div class="check-row"><input type="checkbox" id="ms-title"><label for="ms-title">📰 Nincs cím <small style="color:var(--txt3)">(vagy csak az URL)</small></label></div>
+      <div class="check-row"><input type="checkbox" id="ms-date"><label for="ms-date">📅 Nincs dátum <small style="color:var(--txt3)">(vagy 1900 / 1970)</small></label></div>
+      <div class="check-row" style="border-bottom:none"><input type="checkbox" id="ms-rovat"><label for="ms-rovat" id="ms-rovat-lbl">📁 Nincs rovat</label></div>
+      <div class="field-label" style="margin:12px 0 2px">Több jelölésnél:</div>
+      <div class="check-row"><input type="radio" name="ms-mode" id="ms-or" value="or" checked><label for="ms-or">Legalább az egyik hiányzik (VAGY)</label></div>
+      <div class="check-row" style="border-bottom:none"><input type="radio" name="ms-mode" id="ms-and" value="and"><label for="ms-and">Mindegyik hiányzik (ÉS)</label></div>
+    </div>
+    <div class="modal-foot">
+      <div class="info" id="ms-sum" style="font-size:12px"></div>
+      <div class="row2">
+        <button class="big-btn2" id="ms-clear" style="flex:1">✖ Kikapcsol</button>
+        <button class="big-btn" id="ms-apply" style="flex:2">✅ Alkalmaz</button>
+      </div>
     </div>
   </div>
 </div>

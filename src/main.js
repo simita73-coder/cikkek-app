@@ -1,6 +1,6 @@
 import { registerPlugin } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { normalizeTags, unionTags } from './tags.js';
+import { normalizeTags, unionTags, unionTagsMerge } from './tags.js';
 import { createMerge } from './merge.js';
 import { createDupes } from './dupes.js';
 import { DATA_COLS, SCHEMA_VERSION, schemaSql, KIMENO_SQL, makeUid, mhtmlIdOfUid } from './schema.js';
@@ -38,6 +38,10 @@ let allIds = [], idx = 0, cur = null;          // a lista csak azonosítókat t�
 let viewMode = 'all';                          // all | prot | saved | read | del | ai
 const flt = { sel: new Set(), excl: false, onlyNew: false };
 const fltActive = () => flt.sel.size > 0 || flt.onlyNew;
+// ❓ Hiányzó adat szűrő: melyik adat hiányzik (f), VAGY / ÉS (and)
+const miss = { f: new Set(), and: false };
+const missActive = () => miss.f.size > 0;
+const MISS_KEYS = ['tags', 'note', 'title', 'date', 'rovat'];
 // 🧠 Ellenőrzés: kinek a döntése (ai = AI-javaslatos, még eldöntetlen | mine = már eldöntött), javaslat, %-tartomány…
 const tflt = { who: 'ai', sug: 'all', from: 0, to: 100, unsure: false, dec: new Set(), aiRel: 'all', noReason: false, pctSort: true };
 const triFiltActive = () => tflt.who !== 'ai' || tflt.sug !== 'all' || tflt.from > 0 || tflt.to < 100 || tflt.unsure || tflt.dec.size > 0 || tflt.aiRel !== 'all' || tflt.noReason;
@@ -160,6 +164,28 @@ async function openOne(which) {
   try { d.kind = await ensureSchema(which); }
   catch (e) { try { await NATIVE.closeDb({ db: which }); } catch { /* nem végzetes */ } throw e; }
   d.open = true; d.size = r.size || 0;
+  try {
+    const n = await migrateTags(which);
+    if (n) toast(`🏷 ${DB_FILES[which]}: ${fmt(n)} cikk régi AI-címkéi átkerültek a címkék közé`, 4000);
+  } catch (e) { toast(`⚠️ ${DB_FILES[which]} címke-átmásolás: ${errText(e)}`, 5000); }
+}
+
+// v1.2: egy címke mező. A régi „AI címkék” (tags) mező tartalma EGYSZER hozzáadódik a címkékhez (custom_tags);
+// a meglévő címkék maradnak. A tags mezőt nem üríti (biztonsági másolat), az app ezután nem használja.
+async function migrateTags(db) {
+  if (await qVal(db, "SELECT COUNT(*) FROM meta WHERE k = 'ck_tags_atmasolva'")) return 0;
+  const rows = await q(db, "SELECT uid, COALESCE(custom_tags, ''), tags FROM bookmarks WHERE TRIM(COALESCE(tags, '')) <> '' AND COALESCE(uid, '') <> ''");
+  const cmap = await getCmap();
+  const ops = [];
+  for (const [uid, ct, t] of rows) {
+    const v = unionTagsMerge(String(ct), normalizeTags(String(t), cmap), cmap);
+    if (v !== String(ct)) ops.push({ sql: 'UPDATE bookmarks SET custom_tags = ? WHERE uid = ?', params: [v, uid] });
+  }
+  await inTx(db, async () => {
+    await batchAll(db, ops);
+    await run(db, "INSERT OR REPLACE INTO meta (k, v) VALUES ('ck_tags_atmasolva', ?)", [`${tsNow()} · ${ops.length} cikk`]);
+  });
+  return ops.length;
 }
 
 async function openAll(quiet) {
@@ -517,10 +543,26 @@ const MODE_SQL = {
   read: "decision = 'olvasni'",
   del: "decision = 'torolni'",
 };
-const FIELD_COL = () => ({ title: "COALESCE(NULLIF(orig_title, ''), title)", source: rovatCol(), date: 'add_date', url: 'url' });
+// a címkéknél a vessző szóköz lesz, hogy a „Teljes szó egyezés” a lista első és utolsó címkéjére is találjon
+const FIELD_COL = () => ({ title: "COALESCE(NULLIF(orig_title, ''), title)", tags: "REPLACE(COALESCE(custom_tags, ''), ',', ' ')", source: rovatCol(),
+  domain: 'domain', date: "COALESCE(NULLIF(pub_date, ''), add_date)", url: 'url', note: 'note' });
+const SEARCH_KEYS = ['title', 'tags', 'source', 'domain', 'date', 'url', 'note'];
 function searchFields() {
-  const f = ['title', 'source', 'date', 'url'].filter(k => $('chk-' + k).checked);
-  return f.length ? f : ['title', 'source', 'date', 'url'];
+  const f = SEARCH_KEYS.filter(k => $('chk-' + k).checked);
+  return f.length ? f : ['title', 'tags'];
+}
+// ❓ a hiányzó adat feltétele (d = a szűrő vagy az ablak vázlata)
+function missClause(d = miss, db = act) {
+  if (!d.f.size) return null;
+  const T = "COALESCE(NULLIF(orig_title, ''), title, '')", D = "COALESCE(NULLIF(pub_date, ''), add_date, '')";
+  const sql = {
+    tags: "TRIM(COALESCE(custom_tags, '')) = ''",
+    note: "TRIM(COALESCE(note, '')) = ''",
+    title: `(TRIM(${T}) = '' OR ${T} = COALESCE(url, ''))`,
+    date: `(TRIM(${D}) = '' OR ${D} LIKE '1900-01-01%' OR ${D} LIKE '1970-01-01%')`,
+    rovat: `TRIM(COALESCE(${rovatCol(db)}, '')) = ''`,
+  };
+  return '(' + MISS_KEYS.filter(k => d.f.has(k)).map(k => sql[k]).join(d.and ? ' AND ' : ' OR ') + ')';
 }
 // 🧠 Ellenőrzés: draft = a szűrőablak vázlata (élő darabszámhoz)
 function aiWhere(draft) {
@@ -543,7 +585,7 @@ function aiWhere(draft) {
   }
   return { where, params };
 }
-function baseWhere(withMode = true) {
+function baseWhere(withMode = true, missD = miss) {
   let where = [], params = [];
   if (withMode) {
     if (viewMode === 'ai') { const w = aiWhere(); where = w.where; params = w.params; }
@@ -555,6 +597,11 @@ function baseWhere(withMode = true) {
     params.push(...list);
   }
   if (flt.onlyNew && viewMode === 'all') where.push("COALESCE(decision, '') = ''");
+  const mc = missClause(missD);
+  if (mc) {
+    where.push(mc);
+    if (!(withMode && viewMode === 'del')) where.push("COALESCE(decision, '') <> 'torolni'");
+  }
   if (!where.length) where.push('1');
   return { where, params };
 }
@@ -634,7 +681,7 @@ const BY_LABEL = { en: 'te döntötted', ai_ok: 'AI döntötte, te jóváhagytad
 function showEmpty() {
   $('card-content').style.display = 'none'; $('empty-state').style.display = 'flex';
   $('empty-msg').innerHTML = DBS[act].open
-    ? esc(EMPTY_MSGS[viewMode] || 'Nincs találat.') + (viewMode === 'ai' && triFiltActive() ? '<br><br>🧠 Szűrő aktív – a 🧠 gombbal módosítható.' : '') + (fltActive() ? '<br><br>📁 Rovat-szűrő aktív – a 📁 gombbal kapcsolható ki.' : '')
+    ? esc(EMPTY_MSGS[viewMode] || 'Nincs találat.') + (viewMode === 'ai' && triFiltActive() ? '<br><br>🧠 Szűrő aktív – a 🧠 gombbal módosítható.' : '') + (fltActive() ? '<br><br>📁 Rovat-szűrő aktív – a 📁 gombbal kapcsolható ki.' : '') + (missActive() ? '<br><br>❓ Hiányzó adat szűrő aktív – a ❓ gombbal kapcsolható ki.' : '')
     : 'Nincs adatbázis megnyitva.<br><br>Koppints a ⚙️ gombra az útvonalakhoz és az engedélyhez.';
   $('stat-pos').textContent = '–';
   $('reason-input').value = '';
@@ -696,11 +743,10 @@ function paintCard(r) {
   // AI-tartalom: kategória, összefoglaló, AI-címkék
   const aiEl = $('card-ai');
   const aiOk = r.ai_status === 'OK' || (r.db !== 'hr' && (r.note || r.tags));
-  if (aiOk && (r.note || r.category || r.tags)) {
-    const at = String(r.tags || '').split(',').map(t => t.trim()).filter(Boolean);
+  if (aiOk && (r.note || (r.category && r.db === 'hr'))) {
+    // v1.2: az AI címkéi a címkék között vannak (felül), itt már nem külön
     aiEl.innerHTML = (r.category && r.db === 'hr' ? `<div class="ai-cat">📂 ${esc(r.category)}</div>` : '') +
-      (r.note ? `<div class="ai-note">${esc(r.note)}</div>` : '') +
-      (at.length ? `<div class="ai-tags">${at.map(t => `<span class="ai-tag">${esc(t)}</span>`).join('')}</div>` : '');
+      (r.note ? `<div class="ai-note">${esc(r.note)}</div>` : '');
     aiEl.style.display = 'block';
   } else if (r.ai_status && String(r.ai_status).startsWith('HIBA')) {
     aiEl.innerHTML = `<div class="ai-err">⚠ Nincs AI-összefoglaló: ${esc(String(r.ai_status).slice(5).trim())}</div>`;
@@ -866,6 +912,42 @@ $('rovat-sort-az').onclick = () => { rovatSortAz = true; lsSet('ck_rovat_sort', 
 $('rovat-apply').onclick = () => applyRovat(rovatDraft);
 $('rovat-clear').onclick = () => { rovatDraft = new Set(); $('rovat-excl').checked = false; $('rovat-new').checked = false; applyRovat([]); };
 
+// ── ❓ hiányzó adat szűrő ────────────────────────────────────────────────────────
+let missSumTok = 0;
+function paintMissBtn() { $('btn-miss').className = 'nb' + (missActive() ? ' on' : ''); }
+function readMissDraft() {
+  return { f: new Set(MISS_KEYS.filter(k => $('ms-' + k).checked)), and: $('ms-and').checked };
+}
+async function paintMissSum() {
+  const tok = ++missSumTok;
+  const d = readMissDraft();
+  if (!d.f.size) { $('ms-sum').textContent = 'Nincs bejelölve semmi → a szűrő kikapcsol.'; return; }
+  const w = baseWhere(true, d);
+  try {
+    const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${w.where.join(' AND ')}`, w.params);
+    if (tok === missSumTok) $('ms-sum').textContent = `Ezzel a szűrővel: ${fmt(n)} cikk (${DB_FILES[act]})` + (fltActive() ? ' – a 📁 szűrővel együtt' : '');
+  } catch (e) { if (tok === missSumTok) $('ms-sum').textContent = '❌ ' + errText(e); }
+}
+$('btn-miss').onclick = () => {
+  if (!DBS[act].open) { toast('⚠️ Nincs megnyitott adatbázis'); return; }
+  MISS_KEYS.forEach(k => { $('ms-' + k).checked = miss.f.has(k); });
+  $('ms-and').checked = miss.and; $('ms-or').checked = !miss.and;
+  $('ms-rovat-lbl').textContent = act === 'hr' ? '📁 Nincs rovat' : '📁 Nincs kategória';
+  $('ms-sum').textContent = '…';
+  showModal('miss-modal-overlay');
+  paintMissSum();
+};
+document.querySelectorAll('#miss-modal-overlay input').forEach(i => i.addEventListener('change', paintMissSum));
+async function applyMiss(d) {
+  miss.f = d.f; miss.and = d.and;
+  closeModal('miss-modal-overlay'); paintMissBtn();
+  lastAction = null; idx = 0;
+  await loadRecords();
+  toast(missActive() ? `❓ ${fmt(allIds.length)} cikk` : '❓ Hiányzó adat szűrő kikapcsolva', 2000);
+}
+$('ms-apply').onclick = () => applyMiss(readMissDraft());
+$('ms-clear').onclick = () => applyMiss({ f: new Set(), and: miss.and });
+
 // ── 🧠 Ellenőrzés: belépés + szűrőablak ────────────────────────────────────────
 const TRI_DECS = ['menteni', 'olvasni', 'torolni'];
 let triSumTok = 0;
@@ -932,13 +1014,23 @@ $('search-input').addEventListener('input', () => {
 });
 $('search-clear').onclick = () => { $('search-input').value = ''; $('search-clear').style.display = 'none'; loadRecords(); };
 function paintSearchBtn() {
-  const names = [['chk-title', 'Cím'], ['chk-source', 'Rovat'], ['chk-date', 'Dátum'], ['chk-url', 'URL']];
+  const names = [['chk-title', 'Cím'], ['chk-tags', 'Címke'], ['chk-source', 'Rovat'], ['chk-domain', 'Domain'], ['chk-date', 'Dátum'], ['chk-url', 'URL'], ['chk-note', 'Jegyzet']];
   const n = names.filter(([id]) => $(id).checked).map(([, t]) => t);
-  const label = n.length ? n.join(', ') : 'Mind';
+  const label = n.length ? n.join(', ') : 'Cím, Címke';
   $('search-fields-btn').textContent = '🔍 ' + (label.length > 14 ? label.slice(0, 14) + '…' : label) + ' ▾';
 }
-function updateSearchBtn() { paintSearchBtn(); if ($('search-input').value.trim().length >= 3) loadRecords(); }
-['chk-title', 'chk-source', 'chk-date', 'chk-url', 'chk-word'].forEach(id => $(id).addEventListener('change', updateSearchBtn));
+const SEARCH_CHKS = [...SEARCH_KEYS.map(k => 'chk-' + k), 'chk-word'];
+function updateSearchBtn() {
+  lsSet('ck_search', SEARCH_CHKS.filter(id => $(id).checked).join(','));
+  paintSearchBtn(); if ($('search-input').value.trim().length >= 3) loadRecords();
+}
+function restoreSearchChecks() {
+  const v = lsGet('ck_search', null);
+  if (v == null) return;                      // még nincs mentve: a HTML alapja (Cím + Címkék)
+  const on = new Set(v.split(',').filter(Boolean));
+  SEARCH_CHKS.forEach(id => { $(id).checked = on.has(id); });
+}
+SEARCH_CHKS.forEach(id => $(id).addEventListener('change', updateSearchBtn));
 $('search-fields-btn').onclick = () => showModal('search-modal-overlay');
 
 // ── műveletek: döntés, védelem, indoklás, AI elfogadása, visszavonás ───────────
@@ -1201,7 +1293,21 @@ async function importPackage(name, log) {
         const r = await run('hr', `UPDATE main.bookmarks SET ${sets.join(', ')} WHERE uid IN (SELECT x.uid FROM pk.bookmarks x WHERE x.uid = bookmarks.uid AND (${diff}))`);
         updated = r.changes || 0;
       }
-      log(`${name}: ${fmt(total)} cikk → új: ${fmt(added)} · AI-adat frissült: ${fmt(updated)}${skipped ? ` · már eltávolított (kimaradt): ${fmt(skipped)}` : ''}`);
+      // címkék: a csomag címkéi (és a régi AI-címke mező tartalma) HOZZÁADÓDNAK a meglévőkhöz – a tieid maradnak
+      let tagged = 0;
+      if (has('custom_tags') || has('tags')) {
+        const xc = has('custom_tags') ? "COALESCE(x.custom_tags, '')" : "''", xt = has('tags') ? "COALESCE(x.tags, '')" : "''";
+        const trs = await q('hr', `SELECT m.uid, COALESCE(m.custom_tags, ''), ${xc}, ${xt} FROM pk.bookmarks x JOIN main.bookmarks m ON m.uid = x.uid WHERE TRIM(${xc}) <> '' OR TRIM(${xt}) <> ''`);
+        const cmap = await getCmap();
+        const ops = [];
+        for (const [uid, mt, c, t] of trs) {
+          const v = unionTagsMerge(unionTagsMerge(String(mt), normalizeTags(String(c), cmap), cmap), normalizeTags(String(t), cmap), cmap);
+          if (v !== String(mt)) ops.push({ sql: 'UPDATE main.bookmarks SET custom_tags = ? WHERE uid = ?', params: [v, uid] });
+        }
+        await batchAll('hr', ops);
+        tagged = ops.length;
+      }
+      log(`${name}: ${fmt(total)} cikk → új: ${fmt(added)} · AI-adat frissült: ${fmt(updated)}${tagged ? ` · címke bővült: ${fmt(tagged)}` : ''}${skipped ? ` · már eltávolított (kimaradt): ${fmt(skipped)}` : ''}`);
       return { added, updated };
     });
   } finally {
@@ -1573,6 +1679,8 @@ dupClose.addEventListener('click', async () => { if (dupesUi.isDirty()) { dupesU
   applyColors(getStoredColors());
   paintSortButtons();
   paintRovatBtn();
+  paintMissBtn();
+  restoreSearchChecks();
   paintSearchBtn();
   showEmpty();
   const d = await NATIVE.getShared().catch(() => null);
