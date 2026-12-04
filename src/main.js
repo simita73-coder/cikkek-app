@@ -3,7 +3,11 @@ import { App as CapApp } from '@capacitor/app';
 import { normalizeTags, unionTags, unionTagsMerge } from './tags.js';
 import { createMerge } from './merge.js';
 import { createDupes } from './dupes.js';
-import { DATA_COLS, SCHEMA_VERSION, schemaSql, KIMENO_SQL, makeUid, mhtmlIdOfUid } from './schema.js';
+import { createNaplo } from './naplo.js';
+import { createNaploTab } from './naplo-ful.js';
+import { createCsere } from './csere.js';
+import { createSettingsTabs } from './settings-tabs.js';
+import { DATA_COLS, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
 import pkg from '../package.json';
 
 // Saját natív plugin (android-extra/CikkPlugin.java). A __MOCK_CK__ csak az automatikus tesztekhez van.
@@ -20,10 +24,11 @@ const DEFAULT_PATHS = {
   hr: ROOT + '/hr.db',
   bm: ROOT + '/bm.db',
   hb: ROOT + '/hb.db',
+  naplo: ROOT + '/naplo.db',                  // v1.3: a törölt cikkek naplója (naplo.js)
   mhtml: ROOT + '/MHTML',                     // az offline (MHTML) cikkek mappája – nem adatbázis
 };
 const DB_NAMES = { hr: '📰 HR', bm: '📚 BM', hb: '🏹 HB' };
-const DB_FILES = { hr: 'hr.db', bm: 'bm.db', hb: 'hb.db' };
+const DB_FILES = { hr: 'hr.db', bm: 'bm.db', hb: 'hb.db', naplo: 'naplo.db' };
 const BM_STATUS = 'ÚJ FOGÁS (Radar)';
 const NO_SOURCE = 'Rovaton kívüli (Vegyes)';
 const AI_NAMES = { openai: 'GPT', gpt: 'GPT', chatgpt: 'GPT', anthropic: 'Claude', claude: 'Claude', gemini: 'Gemini', google: 'Gemini' };
@@ -100,6 +105,10 @@ async function inTx(db, fn) {
 }
 const rovatCol = (db = act) => (db === 'hr' ? 'source' : 'category');      // a 📁 szűrő mezője: HR-nél a portál, BM/HB-nél a kategória
 const sqlStr = s => "'" + String(s).replace(/'/g, "''") + "'";
+const mbStr = n => (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MB';
+
+// ── napló (naplo.db): minden eltávolított cikk karcsú sora ide kerül – lásd naplo.js ──
+const naplo = createNaplo({ NATIVE, getPath, tsNow, dateStr, sqlStr });
 
 // opcionális tag_case_map.json (a BM címketisztító készíti): a Cikkek mappában vagy a megadott mappákban
 async function findCmap(extraDirs = []) {
@@ -125,7 +134,7 @@ async function ensureSchema(db) {
   if (!cols.length) throw new Error('nincs „bookmarks” tábla – ez nem a Cikkek felépítésű fájl');
   if (!cols.includes('uid') || !cols.includes('decision')) throw new Error('még a régi felépítésű – alakítsd át a DB Kezelővel (🔄 Cikkek átalakítás)');
   for (const sql of schemaSql('main')) await exec(db, sql);
-  await exec(db, KIMENO_SQL);
+  // (a régi „kimeno” táblát v1.3 óta nem hozzuk létre: a tartalma a naplóba költözik – naplo.migrateKimeno)
   await exec(db, 'CREATE TABLE IF NOT EXISTS valtozott (uid TEXT PRIMARY KEY)');
   // a 🧠 Ellenőrzés gyors szűréséhez és rendezéséhez
   try { await exec(db, 'CREATE INDEX IF NOT EXISTS idx_ck_ai ON bookmarks(decision, ai_decision, ai_score)'); } catch { /* nem kötelező */ }
@@ -210,6 +219,20 @@ async function openAll(quiet) {
       if (!quiet || k !== 'hb') toast(`❌ ${DB_FILES[k]}: ${errText(e)}`, 5000);
     }
   }
+  // a napló: ha még nincs, létrejön; a régi „kimeno” sorok (v1.0–v1.2) egyszer átkerülnek bele
+  if (openDbs().length) {
+    try {
+      await naplo.open();
+      lines.push(`naplo.db: ✔ ${mbStr(naplo.size())}`);
+      for (const k of openDbs()) {
+        try { const n = await naplo.migrateKimeno(k); if (n) toast(`📓 ${DB_FILES[k]}: ${fmt(n)} korábban eltávolított cikk átkerült a naplóba`, 4000); }
+        catch (e) { toast(`⚠️ ${DB_FILES[k]} → napló: ${errText(e)}`, 5000); }
+      }
+    } catch (e) {
+      lines.push(`naplo.db: ✘ ${errText(e)}`);
+      toast(`❌ naplo.db: ${errText(e)} – a végleges törlés nem működik, amíg nincs napló`, 6000);
+    }
+  }
   $('db-status-info').innerHTML = lines.map(esc).join('<br>');
   const open = openDbs();
   if (!open.length) {
@@ -252,7 +275,7 @@ $('db-switch').onclick = () => {
 
 // ── automatikus mentés (naponta egyszer, a Mentes mappába; fájlonként a legutóbbi 2 marad) ──
 async function backupDb(which, force) {
-  if (!DBS[which].open) return null;
+  if (!(which === 'naplo' ? naplo.isOpen() : DBS[which].open)) return null;
   const name = which + '_mentes_';
   const dir = mentesDir();
   let files = [];
@@ -268,7 +291,7 @@ async function backupDb(which, force) {
 }
 async function autoBackup() {
   if (lsGet('ck_autobackup', '1') !== '1') return;
-  for (const k of ['hr', 'bm']) {
+  for (const k of ['hr', 'bm', 'naplo']) {
     try { await backupDb(k, false); } catch (e) { toast(`⚠️ Automatikus mentés (${DB_FILES[k]}): ${errText(e)}`, 4000); }
   }
 }
@@ -356,17 +379,16 @@ $('color-reset-btn').onclick = () => {
   toast('↩ Alapértelmezett színek visszaállítva');
 };
 
-// ── eltávolítás (végleges törlés, BM-be küldés): „látott” lista + kimenő napló ─────
-// A sorok adatai a hr.db-ben a „kimeno” táblába kerülnek (a következő 📤 Laptopnak fájlig), az azonosítójuk a
-// „latott” listára (így egy csomag vagy összevonás nem hozza vissza őket), aztán törlődnek. Egy tranzakcióban.
-async function removeRows(db, where, params = []) {
-  return inTx(db, async () => {
-    if (db === 'hr') await run(db, `INSERT OR REPLACE INTO kimeno (${DATA_COLS.join(', ')}) SELECT ${DATA_COLS.join(', ')} FROM bookmarks WHERE ${where}`, params);
-    await run(db, `INSERT OR REPLACE INTO latott (uid, url, deleted_at) SELECT uid, COALESCE(url, ''), ? FROM bookmarks WHERE ${where}`, [dateStr(), ...params]);
-    if (db === 'hr') await run(db, `DELETE FROM valtozott WHERE uid IN (SELECT uid FROM bookmarks WHERE ${where})`, params);
-    const r = await run(db, `DELETE FROM bookmarks WHERE ${where}`, params);
-    return r.changes || 0;
-  });
+// ── eltávolítás (végleges törlés, AI-jóváhagyott törlés, BM-be küldés, duplikáció) ──
+// Minden eltávolított cikk karcsú sora a naplóba (naplo.db) kerül, az azonosítója a „látott” listára (így egy
+// csomag vagy összevonás nem hozza vissza), aztán törlődik – egy tranzakcióban. Lásd naplo.js.
+// mod: torles | bm | dupla
+const removeRows = (db, where, params = [], mod = 'torles') => naplo.remove(db, where, params, mod);
+// napló nélkül nem törlünk (különben a döntéseid elvesznének): a művelet ELEJÉN ellenőrizzük
+function needNaplo() {
+  if (naplo.isOpen()) return true;
+  toast('❌ A napló (naplo.db) nincs megnyitva – a törlés most nem lehetséges. ⚙️ → 📂 Fájlok: útvonal, újranyitás.', 5000);
+  return false;
 }
 
 // ── beállítások ────────────────────────────────────────────────────────────────
@@ -411,7 +433,8 @@ $('del-all-btn').onclick = async () => {
   try {
     const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${DEL_COND}`);
     if (!n) { toast('Nincs törlésre jelölt cikk'); return; }
-    if (!confirm(`Véglegesen törlöd mind a ${fmt(n)} általad törlésre jelölt cikket a ${DB_FILES[act]}-ből?\n\nA döntéseid (indoklással) a következő 📤 Laptopnak fájlba kerülnek. A cikkek nem vonhatók vissza.`)) return;
+    if (!needNaplo()) return;
+    if (!confirm(`Véglegesen törlöd mind a ${fmt(n)} törlésre jelölt cikket a ${DB_FILES[act]}-ből?\n\nA döntéseid (indoklással) a naplóba kerülnek (naplo.db) – abból tanul majd a Triage. A cikkek nem vonhatók vissza.`)) return;
     try { await backupDb(act, true); } catch (e) { if (!confirm(`A biztonsági mentés nem sikerült (${errText(e)}).\nFolytatod mentés nélkül?`)) return; }
     const k = await removeRows(act, DEL_COND);
     lastAction = null;
@@ -466,6 +489,7 @@ for (const kind of ['del', 'read']) {
       const params = [bulkDec(kind), r[0], r[1]];
       const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${AI_BULK_COND}`, params);
       if (!n) { toast('Nincs ilyen cikk'); return; }
+      if (kind === 'del' && !needNaplo()) return;
       const what = kind === 'del' ? `VÉGLEGESEN TÖRLÖD azt a ${fmt(n)} cikket, amelyet az AI ${r[0]}–${r[1]}% biztossággal törölni javasol`
         : `📖 olvasni jelet kap az a ${fmt(n)} cikk, amelyet az AI ${r[0]}–${r[1]}% biztossággal olvasásra javasol`;
       if (!confirm(`${what}?\n\nCsak a még eldöntetlen, nem védett cikkek. A döntés „AI döntötte, jóváhagytad” jelölést kap.${kind === 'del' ? '\nNem vonható vissza.' : ''}`)) return;
@@ -478,7 +502,6 @@ for (const kind of ['del', 'read']) {
       let k = n;
       if (kind === 'del') k = await removeRows(act, "decided_by = 'ai_ok' AND updated_at = ?", [mark]);
       await run(act, 'UPDATE bookmarks SET updated_at = ? WHERE updated_at = ?', [now, mark]);
-      if (act === 'hr') await run(act, 'UPDATE kimeno SET updated_at = ? WHERE updated_at = ?', [now, mark]);
       lastAction = null;
       toast(kind === 'del' ? `🗑 Jóváhagyva és törölve: ${fmt(k)} cikk` : `📖 Jóváhagyva: ${fmt(k)} cikk olvasásra`, 3500);
       await loadRecords(); scheduleStats(0); refreshSettingsCounts();
@@ -492,11 +515,20 @@ $('ai-limit-apply').onclick = () => {
   toast(`🤖 Bizonytalan: ${v}% alatt`); scheduleStats(0); if (cur) paintCard(cur);
 };
 
+// A ⚙️ Beállítások fülei (settings-tabs.js). Egy fül adatai akkor frissülnek, amikor megnyitod.
+function refreshTab(tab) {
+  if (tab === 'files') { refreshPerm(); refreshMhtmlSummary(); }
+  else if (tab === 'ai') { refreshBulk('del'); refreshBulk('read'); }
+  else if (tab === 'del') { refreshDeletableCount(); refreshFixCount(); }
+  else if (tab === 'naplo') naploTab.refresh();
+  else if (tab === 'csere') refreshCsere();
+}
+// egy művelet után: a látható fül frissül (a többi a megnyitásakor)
 function refreshSettingsCounts() {
-  refreshFixCount(); refreshDeletableCount(); refreshBulk('del'); refreshBulk('read'); refreshCsere();
+  if ($('settings-modal-overlay').classList.contains('show')) refreshTab(setTabs.current());
 }
 async function showSettings() {
-  for (const w of ['hr', 'bm', 'hb']) $('path-' + w).value = getPath(w);
+  for (const w of ['hr', 'bm', 'hb', 'naplo']) $('path-' + w).value = getPath(w);
   $('open-hb').checked = lsGet('ck_open_hb') === '1';
   $('autobackup').checked = lsGet('ck_autobackup', '1') === '1';
   const c = getStoredColors();
@@ -507,18 +539,17 @@ async function showSettings() {
   $('csere-result').style.display = 'none';
   document.querySelectorAll('.act-db').forEach(e => { e.textContent = DB_FILES[act]; });
   showModal('settings-modal-overlay');
-  await refreshPerm();
-  refreshSettingsCounts();
-  refreshMhtmlSummary();
+  setTabs.show(setTabs.current());          // a legutóbb nézett fül, frissítve
+  if (setTabs.current() !== 'files') await refreshPerm();
 }
 $('btn-colors').onclick = showSettings;
 $('perm-btn').onclick = async () => {
   try { await NATIVE.openSettings(); toast('Kapcsold be az engedélyt, majd lépj vissza ide.', 4000); }
   catch (e) { toast('A beállítások nem nyithatók meg: ' + errText(e), 4000); }
 };
-$('paths-default-btn').onclick = () => { for (const w of ['hr', 'bm', 'hb']) $('path-' + w).value = DEFAULT_PATHS[w]; };
+$('paths-default-btn').onclick = () => { for (const w of ['hr', 'bm', 'hb', 'naplo']) $('path-' + w).value = DEFAULT_PATHS[w]; };
 $('paths-save-btn').onclick = async () => {
-  for (const w of ['hr', 'bm', 'hb']) {
+  for (const w of ['hr', 'bm', 'hb', 'naplo']) {
     const v = $('path-' + w).value.trim().replace(/\/+$/, '');
     if (v && v !== DEFAULT_PATHS[w]) lsSet('ck_path_' + w, v); else lsDel('ck_path_' + w);
   }
@@ -528,7 +559,7 @@ $('paths-save-btn').onclick = async () => {
 $('autobackup').onchange = () => { lsSet('ck_autobackup', $('autobackup').checked ? '1' : '0'); };
 $('backup-now-btn').onclick = async () => {
   const out = [];
-  for (const k of ['hr', 'bm']) {
+  for (const k of ['hr', 'bm', 'naplo']) {
     try { const d = await backupDb(k, true); if (d) out.push(d.replace(/^.*\//, '')); } catch (e) { toast(`❌ ${DB_FILES[k]}: ${errText(e)}`, 5000); }
   }
   if (out.length) toast('💾 Mentve: ' + out.join(', '), 4000);
@@ -1240,138 +1271,13 @@ $('mhtml-list-btn').onclick = async () => {
   } catch (e) { toast('❌ ' + errText(e), 5000); }
 };
 
-// ── 📦 Csere a laptoppal ───────────────────────────────────────────────────────
-// 📥 Telefonra: a Triage csomagjai (Csere/telefonra_….db) – új cikkek és AI-javaslatok. A te döntéseidet nem írják felül.
-// 📤 Laptopnak: a legutóbbi óta hozott döntéseid (és a véglegesen törölt / BM-be küldött cikkek adatai) egy kis fájlban.
-const PKG_RE = /^telefonra_[0-9_]+\.db$/;
-const AI_FIELDS = ['ai_decision', 'ai_score', 'ai_reason', 'ai_detail'];
-const CONTENT_FIELDS = ['category', 'tags', 'note', 'orig_title', 'pub_date', 'ai_status', 'ai_date', 'source', 'title', 'domain'];
-async function listPackages() {
-  try { return ((await NATIVE.listFiles({ dir: cereDir() })).files || []).filter(n => PKG_RE.test(n)).sort(); } catch { return []; }
-}
-async function refreshCsere() {
-  const inBtn = $('csere-in-btn'), outBtn = $('csere-out-btn');
-  if (!DBS.hr.open) { inBtn.disabled = true; outBtn.disabled = true; $('csere-info').textContent = 'A hr.db nincs megnyitva.'; return; }
-  try {
-    const pk = await listPackages();
-    inBtn.disabled = !pk.length;
-    inBtn.textContent = pk.length ? `📥 Telefonra csomag beolvasása (${pk.length} fájl)` : '📥 Nincs új csomag a Csere mappában';
-    const ch = await qVal('hr', 'SELECT COUNT(*) FROM valtozott');
-    const gone = await qVal('hr', 'SELECT COUNT(*) FROM kimeno');
-    outBtn.disabled = !(ch + gone);
-    outBtn.textContent = `📤 Laptopnak fájl készítése (${fmt(ch + gone)} cikk)`;
-    const last = await qVal('hr', "SELECT v FROM meta WHERE k = 'last_export'");
-    $('csere-info').innerHTML = `Mappa: <span class="mono">${esc(cereDir())}</span><br>Módosított cikk: <b>${fmt(ch)}</b> · véglegesen törölt / BM-be küldött: <b>${fmt(gone)}</b>` + (last ? `<br>Legutóbbi 📤: ${esc(last)}` : '');
-  } catch (e) { $('csere-info').textContent = '❌ ' + errText(e); }
-}
-async function importPackage(name, log) {
-  const path = `${cereDir()}/${name}`;
-  try { await exec('hr', 'DETACH DATABASE pk'); } catch { /* nincs csatolva */ }
-  await exec('hr', `ATTACH DATABASE ${sqlStr(path)} AS pk`);
-  try {
-    const cols = (await q('hr', 'PRAGMA pk.table_info(bookmarks)')).map(r => r[1]);
-    if (!cols.includes('uid')) throw new Error('ez nem Cikkek-csomag (nincs uid oszlop)');
-    const has = c => cols.includes(c);
-    const sel = DATA_COLS.map(c => (has(c) ? `x.${c}` : (c === 'ai_score' ? 'NULL' : "''")));
-    const total = await qVal('hr', 'SELECT COUNT(*) FROM pk.bookmarks');
-    return await inTx('hr', async () => {
-      const NOT_HERE = 'NOT EXISTS (SELECT 1 FROM main.bookmarks m WHERE m.uid = x.uid) AND NOT EXISTS (SELECT 1 FROM main.latott l WHERE l.uid = x.uid) AND NOT EXISTS (SELECT 1 FROM main.kimeno k WHERE k.uid = x.uid)';
-      const skipped = await qVal('hr', 'SELECT COUNT(*) FROM pk.bookmarks x WHERE NOT EXISTS (SELECT 1 FROM main.bookmarks m WHERE m.uid = x.uid) AND (EXISTS (SELECT 1 FROM main.latott l WHERE l.uid = x.uid) OR EXISTS (SELECT 1 FROM main.kimeno k WHERE k.uid = x.uid))');
-      const n0 = await qVal('hr', 'SELECT COUNT(*) FROM main.bookmarks');
-      // új cikkek: a laptop döntés-mezői nem jönnek át (a döntés a tiéd, itt a telefonon)
-      const insCols = DATA_COLS.filter(c => !['decision', 'decided_by', 'decided_at', 'reason', 'sent_at'].includes(c));
-      await run('hr', `INSERT INTO main.bookmarks (${insCols.join(', ')}) SELECT ${insCols.map(c => sel[DATA_COLS.indexOf(c)]).join(', ')} FROM pk.bookmarks x WHERE ${NOT_HERE}`);
-      const added = (await qVal('hr', 'SELECT COUNT(*) FROM main.bookmarks')) - n0;
-      // meglévő cikkek: csak az AI-javaslat és az AI-tartalom frissül (üres értékkel nem írja felül)
-      const upd = [...AI_FIELDS, ...CONTENT_FIELDS].filter(has);
-      let updated = 0;
-      if (upd.length) {
-        const sets = upd.map(c => (c === 'ai_score'
-          ? `${c} = COALESCE((SELECT x.${c} FROM pk.bookmarks x WHERE x.uid = bookmarks.uid), ${c})`
-          : `${c} = COALESCE(NULLIF((SELECT x.${c} FROM pk.bookmarks x WHERE x.uid = bookmarks.uid), ''), ${c})`));
-        const diff = upd.map(c => `COALESCE(x.${c}, '') <> '' AND COALESCE(x.${c}, '') <> COALESCE(bookmarks.${c}, '')`).join(' OR ');
-        const r = await run('hr', `UPDATE main.bookmarks SET ${sets.join(', ')} WHERE uid IN (SELECT x.uid FROM pk.bookmarks x WHERE x.uid = bookmarks.uid AND (${diff}))`);
-        updated = r.changes || 0;
-      }
-      // címkék: a csomag címkéi (és a régi AI-címke mező tartalma) HOZZÁADÓDNAK a meglévőkhöz – a tieid maradnak
-      let tagged = 0;
-      if (has('custom_tags') || has('tags')) {
-        const xc = has('custom_tags') ? "COALESCE(x.custom_tags, '')" : "''", xt = has('tags') ? "COALESCE(x.tags, '')" : "''";
-        const trs = await q('hr', `SELECT m.uid, COALESCE(m.custom_tags, ''), ${xc}, ${xt} FROM pk.bookmarks x JOIN main.bookmarks m ON m.uid = x.uid WHERE TRIM(${xc}) <> '' OR TRIM(${xt}) <> ''`);
-        const cmap = await getCmap();
-        const ops = [];
-        for (const [uid, mt, c, t] of trs) {
-          const v = unionTagsMerge(unionTagsMerge(String(mt), normalizeTags(String(c), cmap), cmap), normalizeTags(String(t), cmap), cmap);
-          if (v !== String(mt)) ops.push({ sql: 'UPDATE main.bookmarks SET custom_tags = ? WHERE uid = ?', params: [v, uid] });
-        }
-        await batchAll('hr', ops);
-        tagged = ops.length;
-      }
-      log(`${name}: ${fmt(total)} cikk → új: ${fmt(added)} · AI-adat frissült: ${fmt(updated)}${tagged ? ` · címke bővült: ${fmt(tagged)}` : ''}${skipped ? ` · már eltávolított (kimaradt): ${fmt(skipped)}` : ''}`);
-      return { added, updated };
-    });
-  } finally {
-    try { await exec('hr', 'DETACH DATABASE pk'); } catch { /* nem végzetes */ }
-  }
-}
-$('csere-in-btn').onclick = async () => {
-  const box = $('csere-result'); const lines = [];
-  const log = t => { lines.push(t); box.textContent = lines.join('\n'); };
-  box.className = 'box'; box.style.display = ''; box.textContent = 'Beolvasás…';
-  $('csere-in-btn').disabled = true;
-  let fails = 0, add = 0;
-  try {
-    for (const name of await listPackages()) {
-      try {
-        const r = await importPackage(name, log);
-        add += r.added;
-        try { await NATIVE.moveFile({ src: `${cereDir()}/${name}`, dst: `${cereDir()}/beolvasva/${name}` }); }
-        catch (e) { log(`  ⚠️ a fájl nem került át a „beolvasva” mappába (${errText(e)}) – töröld vagy helyezd át kézzel, különben újra beolvassa`); }
-      } catch (e) { fails++; log(`${name}: ❌ ${errText(e)} – semmi nem változott`); }
-    }
-    box.className = 'box ' + (fails ? 'no' : 'ok');
-    toast(fails ? '⚠️ A beolvasás hibával végzett' : `📥 Kész – ${fmt(add)} új cikk`, 3500);
-  } finally {
-    allTagsCache = null;
-    await loadRecords(); scheduleStats(0); refreshCsere();
-  }
-};
-$('csere-out-btn').onclick = async () => {
-  const box = $('csere-result');
-  box.className = 'box'; box.style.display = ''; box.textContent = 'Készül…';
-  $('csere-out-btn').disabled = true;
-  const name = `laptopnak_${stamp()}.db`, path = `${cereDir()}/${name}`;
-  try {
-    const ex = await NATIVE.checkPath({ path });
-    if (ex.exists) throw new Error('Ilyen nevű fájl már van (egy percen belül másodszor?) – várj egy percet');
-    await NATIVE.writeText({ path: `${cereDir()}/.cikkek`, text: '' }).catch(() => null);      // a mappa létrehozása
-    try { await exec('hr', 'DETACH DATABASE kim'); } catch { /* nincs csatolva */ }
-    await exec('hr', `ATTACH DATABASE ${sqlStr(path)} AS kim`);
-    let n = 0;
-    try {
-      for (const sql of schemaSql('kim')) await exec('hr', sql);
-      await run('hr', 'INSERT OR REPLACE INTO kim.meta (k, v) VALUES (?, ?), (?, ?), (?, ?), (?, ?)',
-        ['schema_version', String(SCHEMA_VERSION), 'kind', 'laptopnak', 'created', tsNow(), 'forras', 'Cikkek ' + VERSION]);
-      await run('hr', `INSERT OR REPLACE INTO kim.bookmarks (${DATA_COLS.join(', ')}) SELECT ${DATA_COLS.join(', ')} FROM main.kimeno`);
-      await run('hr', `INSERT OR REPLACE INTO kim.bookmarks (${DATA_COLS.join(', ')}) SELECT ${DATA_COLS.join(', ')} FROM main.bookmarks WHERE uid IN (SELECT uid FROM main.valtozott)`);
-      await run('hr', 'INSERT OR REPLACE INTO kim.latott (uid, url, deleted_at) SELECT uid, url, deleted_at FROM main.latott');
-      n = await qVal('hr', 'SELECT COUNT(*) FROM kim.bookmarks');
-    } finally {
-      try { await exec('hr', 'DETACH DATABASE kim'); } catch { /* nem végzetes */ }
-    }
-    await inTx('hr', async () => {
-      await run('hr', 'DELETE FROM kimeno');
-      await run('hr', 'DELETE FROM valtozott');
-      await run('hr', "INSERT OR REPLACE INTO meta (k, v) VALUES ('last_export', ?)", [tsNow()]);
-    });
-    box.className = 'box ok';
-    box.innerHTML = `✅ Kész: <b>${fmt(n)}</b> cikk<br><span class="mono">${esc(path)}</span><br>Másold a laptopra, és olvasd be a Triage-ben (📥 Telefonról).`;
-    toast(`📤 Laptopnak: ${fmt(n)} cikk`, 3500);
-  } catch (e) {
-    box.className = 'box no'; box.textContent = '❌ ' + errText(e) + '\nA telefon adatai nem változtak.';
-    try { await NATIVE.deleteFile({ path }); } catch { /* nem jött létre */ }
-  } finally { refreshCsere(); }
-};
+// ── 📦 Csere a laptoppal (⚙️ → 🔄 Csere fül) – lásd csere.js ─────────────────────
+const csere = createCsere({
+  $, NATIVE, DBS, naplo, cereDir, q, qVal, run, exec, inTx, batchAll, getCmap, fmt, esc, errText, toast, tsNow, stamp, sqlStr,
+  version: VERSION,
+  onChanged: async () => { allTagsCache = null; await loadRecords(); scheduleStats(0); },
+});
+const refreshCsere = () => csere.refresh();
 
 // ── címkék ──────────────────────────────────────────────────────────────────────
 let allTagCounts = new Map();
@@ -1458,7 +1364,7 @@ $('tags-save-btn').onclick = async () => {
 
 // ── 📚 BM-be küldés (hr.db → bm.db) ─────────────────────────────────────────────
 // A 💙 és 📖 cikkek átkerülnek a bm.db-be (a döntésükkel, indoklásukkal, címkéikkel, AI-adataikkal), a hr.db-ből
-// pedig eltűnnek (az adataik a következő 📤 Laptopnak fájlba kerülnek, az azonosítójuk a „látott” listára).
+// pedig eltűnnek (karcsú soruk a naplóba kerül – mod = bm –, az azonosítójuk a „látott” listára).
 const EXP_COND = "decision IN ('menteni', 'olvasni')";
 $('export-btn').onclick = async () => {
   if (!DBS.hr.open || !DBS.bm.open) { toast('⚠️ A hr.db és a bm.db is legyen megnyitva'); return; }
@@ -1480,6 +1386,7 @@ $('export-btn').onclick = async () => {
 };
 $('exp-run-btn').onclick = async () => {
   const btn = $('exp-run-btn'), out = $('exp-result');
+  if (!needNaplo()) return;
   btn.disabled = true; out.style.display = 'none';
   try {
     const cols = DATA_COLS;
@@ -1522,10 +1429,10 @@ $('exp-run-btn').onclick = async () => {
     await inTx('bm', () => batchAll('bm', ops));
     // a bm.db-ben már „látott” (régen törölt) azonosító ne akadályozza: most újra a gyűjtemény része
     await batchAll('bm', items.map(x => ({ sql: 'DELETE FROM latott WHERE uid = ?', params: [x.uid] })));
-    const k = await removeRows('hr', EXP_COND);
+    const k = await removeRows('hr', EXP_COND, [], 'bm');
     lastAction = null; allTagsCache = null;
     out.className = 'box ok'; out.style.display = '';
-    out.innerHTML = `✅ Kész!<br>Új cikk a bm.db-ben: <b>${fmt(ins)}</b><br>Már megvolt, frissítve: <b>${fmt(upd)}</b><br>A hr.db-ből eltávolítva: <b>${fmt(k)}</b> (a következő 📤 Laptopnak fájlba kerülnek)`;
+    out.innerHTML = `✅ Kész!<br>Új cikk a bm.db-ben: <b>${fmt(ins)}</b><br>Már megvolt, frissítve: <b>${fmt(upd)}</b><br>A hr.db-ből eltávolítva: <b>${fmt(k)}</b> (a döntésük a naplóba került)`;
     toast(`📚 ${fmt(ins + upd)} cikk a BM-ben`, 3500);
     await loadRecords(); scheduleStats(0);
   } catch (e) {
@@ -1656,7 +1563,7 @@ try { NATIVE.addListener('shared', handleShared); } catch { /* böngészőben ni
 
 // ── összevonás másik ugyanilyen fájllal + duplikációk ───────────────────────────
 const DEFAULT_MERGE_DIR = '/storage/emulated/0/Norbi/Osszevonas';
-const common = { $, NATIVE, toast, fmt, esc, errText, showModal, lsGet, lsSet, lsDel, pad, getCmap, findCmap,
+const common = { $, NATIVE, toast, fmt, esc, errText, showModal, lsGet, lsSet, lsDel, pad, getCmap, findCmap, naplo,
   activeDb: () => act, activeKind: () => DBS[act].kind || act, activePath: () => getPath(act), activeFileName: () => getPath(act).replace(/^.*\//, '') };
 const mergeUi = createMerge({
   ...common, defaultDir: DEFAULT_MERGE_DIR, mergeDir: () => lsGet('ck_path_merge', '') || DEFAULT_MERGE_DIR,
@@ -1668,6 +1575,14 @@ $('dup-open-btn').onclick = () => { if (!DBS[act].open) { toast('⚠️ Nincs me
 $('dup-modal-overlay').addEventListener('click', () => { /* a bezárás után frissít */ });
 const dupClose = $('dup-modal-overlay').querySelector('[data-close]');
 dupClose.addEventListener('click', async () => { if (dupesUi.isDirty()) { dupesUi.clean(); lastAction = null; await loadRecords(); scheduleStats(0); } });
+
+// ── ⚙️ fülek + 📓 Napló fül ────────────────────────────────────────────────────────
+const naploTab = createNaploTab({
+  $, NATIVE, DBS, DB_FILES, naplo, fmt, esc, errText, toast, getPath, backupDb,
+  onChanged: async () => { lastAction = null; allTagsCache = null; await loadRecords(); scheduleStats(0); },
+  onSizes: () => paintDbSwitch(),
+});
+const setTabs = createSettingsTabs({ $, lsGet, lsSet, onShow: refreshTab });
 
 // ── indulás ─────────────────────────────────────────────────────────────────────
 (async () => {

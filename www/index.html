@@ -291,6 +291,18 @@ body.ai-mode #stats-row{border-bottom-color:var(--green)}
 #dup-nav button{flex:1}
 #dup-page{flex:1;text-align:center;font-size:13px;color:var(--txt2)}
 select.txt-input{appearance:auto}
+
+/* ⚙️ beállítások fülei (v1.3) */
+#set-tabs{display:flex;gap:4px;padding:8px 10px;border-bottom:1px solid var(--border);flex-shrink:0;background:var(--bg2);overflow-x:auto}
+.st-tab{flex:1 0 50px;min-width:50px;background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.28));color:var(--txt2);border-radius:var(--r2);padding:7px 2px 6px;display:flex;flex-direction:column;align-items:center;gap:4px}
+body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22))}
+.st-tab span{font-size:18px;line-height:1}
+.st-tab small{font-size:10.5px;line-height:1;white-space:nowrap}
+.st-tab.on{background:var(--blue2);border-color:var(--blue);color:var(--blue)}
+.st-tab:active{opacity:.7}
+.set-page{display:flex;flex-direction:column;gap:10px}
+#settings-modal-overlay .modal{height:88vh;height:88dvh}          /* fülváltáskor ne ugráljon a magassága */
+.set-page>.section:last-of-type{border-bottom:none}
 </style>
 </head>
 <body>
@@ -315,15 +327,6 @@ select.txt-input{appearance:auto}
     <button class="nb" id="btn-miss"    title="Hiányzó adat szűrő">❓</button>
   </div>
 
-  <!-- KERESÉS -->
-  <div id="search-row">
-    <div id="search-wrap">
-      <input type="search" id="search-input" placeholder="Keresés..." autocomplete="off" spellcheck="false">
-      <button id="search-clear">✕</button>
-    </div>
-    <button class="hb" id="search-fields-btn">🔍 Miben ▾</button>
-  </div>
-
   <!-- módok: 🧠 ellenőrzés | 🛡 védett | 💙 | 📖 | 🗑 | ✨ mind (alattuk a darabszám) -->
   <div id="mode-row">
     <button class="nb mb" id="btn-mode-ai"    title="🧠 Ellenőrzés: AI-javaslatok és döntéseid"><span class="mi">🧠</span><b class="mn" id="stat-ai">–</b></button>
@@ -332,6 +335,15 @@ select.txt-input{appearance:auto}
     <button class="nb mb" id="btn-mode-read"  title="Olvasni"><span class="mi">📖</span><b class="mn" id="stat-read">–</b></button>
     <button class="nb mb" id="btn-mode-del"   title="Törölni"><span class="mi">🗑</span><b class="mn" id="stat-del">–</b></button>
     <button class="nb mb on" id="btn-mode-all" title="Mind: új + 💙 + 📖 (a szám ezek összege)"><span class="mi">✨</span><b class="mn" id="stat-seen">–</b></button>
+  </div>
+
+  <!-- KERESÉS -->
+  <div id="search-row">
+    <div id="search-wrap">
+      <input type="search" id="search-input" placeholder="Keresés..." autocomplete="off" spellcheck="false">
+      <button id="search-clear">✕</button>
+    </div>
+    <button class="hb" id="search-fields-btn">🔍 Miben ▾</button>
   </div>
 
   <!-- STATISZTIKA -->
@@ -535,122 +547,168 @@ select.txt-input{appearance:auto}
 <div class="modal-overlay" id="settings-modal-overlay">
   <div class="modal">
     <div class="modal-hdr"><h2>⚙️ Beállítások</h2><button class="modal-close" data-close="settings-modal-overlay">✕</button></div>
-    <div class="modal-body">
-      <div class="section">
-        <h3>📂 Adatbázisok a telefonon</h3>
-        <div class="box" id="perm-box">Engedély állapota: ellenőrzés…</div>
-        <button class="big-btn2" id="perm-btn" style="display:none">🔑 Engedély megadása</button>
-        <div class="field-label">📰 hr.db – a Hír-Radar cikkei</div>
-        <input type="text" id="path-hr" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
-        <div class="field-label">📚 bm.db – a könyvjelzők</div>
-        <input type="text" id="path-bm" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
-        <div class="field-label">🏹 hb.db – a HunterBot gyűjtése (nem kötelező)</div>
-        <input type="text" id="path-hb" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
-        <div class="check-row" style="border-bottom:none"><input type="checkbox" id="open-hb"><label for="open-hb" style="font-size:14px">🏹 A hb.db-t is nyissa meg</label></div>
-        <button class="big-btn" id="paths-save-btn">💾 Mentés és adatbázisok újranyitása</button>
-        <button class="big-btn2" id="paths-default-btn">↩ Alapértelmezett útvonalak</button>
-        <div class="info" id="db-status-info"></div>
-      </div>
-
-      <div class="section">
-        <h3>📦 Csere a laptoppal</h3>
-        <div class="box" id="csere-info">–</div>
-        <button class="big-btn" id="csere-in-btn" disabled>📥 Telefonra csomag beolvasása</button>
-        <button class="big-btn blue2" id="csere-out-btn" disabled>📤 Laptopnak fájl készítése</button>
-        <div class="box" id="csere-result" style="display:none;white-space:pre-wrap"></div>
-        <div class="info">📥 A Triage telefonra_….db csomagjait a Cikkek/Csere mappából olvassa be: új cikkek és AI-javaslatok. A te döntéseidet soha nem írja felül, és a már eltávolított cikkeket nem hozza vissza. Beolvasás után a fájl a Csere/beolvasva mappába kerül.<br>📤 A laptopnak_….db fájlba a legutóbbi 📤 óta hozott döntéseid kerülnek (indoklással), és a véglegesen törölt / BM-be küldött cikkek adatai. Csak a hr.db-ből.</div>
-      </div>
-
-      <div class="section">
-        <h3>🤖 AI-javaslatok</h3>
-        <div class="field-label">Bizonytalan, ha a közös biztosság ennyi % alatt van</div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <input type="number" id="ai-limit" class="txt-input" min="0" max="100" step="1" inputmode="numeric" style="flex:1;min-width:0">
-          <button class="big-btn2" id="ai-limit-apply" style="flex:1;margin:0">✔ Alkalmaz</button>
-        </div>
-        <div class="info">Alapértelmezés: 70%. A 🧠 Ellenőrzésben ezek külön szűrhetők, és a kártyán „⚠ bizonytalan” jelet kapnak. Közös %: ha mindhárom AI egyetért, az átlaguk; ha 2:1, a többség átlaga × ⅔.</div>
-
-        <div class="bulk-box read">
-          <h4>📖 Olvasásra javasoltak jóváhagyása (<span class="act-db">hr.db</span>)</h4>
-          <div class="stepper"><span class="sl">-tól</span><button data-step="bulk-read-from" data-d="-1">−</button><input type="number" id="bulk-read-from" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-read-from" data-d="1">+</button><span class="pc">%</span></div>
-          <div class="stepper"><span class="sl">-ig</span><button data-step="bulk-read-to" data-d="-1">−</button><input type="number" id="bulk-read-to" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-read-to" data-d="1">+</button><span class="pc">%</span></div>
-          <button class="big-btn2" id="bulk-read-view" disabled>👁 Szúrópróba: ezek megnézése</button>
-          <button class="big-btn blue2" id="bulk-read-run" disabled>📖 Jóváhagyom (olvasni)</button>
+    <!-- fülek (settings-tabs.js); a legutóbb nézett megmarad -->
+    <div id="set-tabs">
+      <button class="st-tab" data-tab="files"><span>📂</span><small>Fájlok</small></button>
+      <button class="st-tab" data-tab="ai"><span>🤖</span><small>AI</small></button>
+      <button class="st-tab" data-tab="del"><span>🗑</span><small>Törlés</small></button>
+      <button class="st-tab" data-tab="naplo"><span>📓</span><small>Napló</small></button>
+      <button class="st-tab" data-tab="csere"><span>🔄</span><small>Csere</small></button>
+      <button class="st-tab" data-tab="look"><span>🎨</span><small>Kinézet</small></button>
+    </div>
+    <div class="modal-body" id="settings-body">
+      <div class="set-page" data-page="files">
+        <div class="section">
+          <h3>📂 Adatbázisok a telefonon</h3>
+          <div class="box" id="perm-box">Engedély állapota: ellenőrzés…</div>
+          <button class="big-btn2" id="perm-btn" style="display:none">🔑 Engedély megadása</button>
+          <div class="field-label">📰 hr.db – a Hír-Radar cikkei</div>
+          <input type="text" id="path-hr" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+          <div class="field-label">📚 bm.db – a könyvjelzők</div>
+          <input type="text" id="path-bm" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+          <div class="field-label">🏹 hb.db – a HunterBot gyűjtése (nem kötelező)</div>
+          <input type="text" id="path-hb" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+          <div class="field-label">📓 naplo.db – a törölt cikkek naplója (ha nincs, létrejön)</div>
+          <input type="text" id="path-naplo" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+          <div class="check-row" style="border-bottom:none"><input type="checkbox" id="open-hb"><label for="open-hb" style="font-size:14px">🏹 A hb.db-t is nyissa meg</label></div>
+          <button class="big-btn" id="paths-save-btn">💾 Mentés és adatbázisok újranyitása</button>
+          <button class="big-btn2" id="paths-default-btn">↩ Alapértelmezett útvonalak</button>
+          <div class="info" id="db-status-info"></div>
         </div>
 
-        <div class="bulk-box del">
-          <h4>🗑 Törlésre javasoltak jóváhagyása (<span class="act-db">hr.db</span>)</h4>
-          <div class="stepper"><span class="sl">-tól</span><button data-step="bulk-del-from" data-d="-1">−</button><input type="number" id="bulk-del-from" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-del-from" data-d="1">+</button><span class="pc">%</span></div>
-          <div class="stepper"><span class="sl">-ig</span><button data-step="bulk-del-to" data-d="-1">−</button><input type="number" id="bulk-del-to" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-del-to" data-d="1">+</button><span class="pc">%</span></div>
-          <button class="big-btn2" id="bulk-del-view" disabled>👁 Szúrópróba: ezek megnézése</button>
-          <button class="big-btn danger" id="bulk-del-run" disabled>🗑 Jóváhagyom és törlöm</button>
+        <div class="section">
+          <h3>💾 Biztonsági mentés</h3>
+          <div class="check-row" style="border-bottom:none"><input type="checkbox" id="autobackup"><label for="autobackup" style="font-size:14px">Naponta egyszer automatikus mentés indításkor (hr.db, bm.db, naplo.db → Cikkek/Mentes, a legutóbbi 2 marad)</label></div>
+          <button class="big-btn2" id="backup-now-btn">💾 Mentés most</button>
         </div>
-        <div class="info">Csak a még eldöntetlen, nem védett cikkekre vonatkozik. A jóváhagyott cikkek „AI döntötte, te jóváhagytad” jelet kapnak – a Triage ezeket kisebb súllyal veszi figyelembe, mint a saját döntéseidet. A 🗑 jóváhagyás után a cikkek azonnal véglegesen törlődnek (előtte biztonsági mentés; az adataik a 📤 Laptopnak fájlba kerülnek). 100–100 = csak a 100%-osak.</div>
-      </div>
 
-      <div class="section danger-sec">
-        <h3>🗑 Saját törlésre jelöltjeim</h3>
-        <button class="big-btn danger" id="del-all-btn">🗑 Saját törlésre jelöltjeim végleges törlése</button>
-        <div class="info">Véglegesen törli a(z) <span class="act-db">hr.db</span> 🗑 cikkeit (a védetteket kihagyja). Előtte biztonsági mentés készül; a döntéseid indoklással a következő 📤 Laptopnak fájlba kerülnek, a telefonon csak az azonosítójuk marad („látott” lista), hogy ne jöjjenek vissza.</div>
-      </div>
-
-      <div class="section">
-        <h3>📄 MHTML-mentés (Vivaldi MHTML Mentő)</h3>
-        <div class="field-label">Az MHTML fájlok mappája – ha egy cikkhez van ilyen fájl, a 📄 gomb azt nyitja meg</div>
-        <input type="text" id="path-mhtml" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
-        <button class="big-btn2" id="mhtml-path-save-btn">💾 Mappa mentése</button>
-        <div class="check-row" style="border-bottom:none"><input type="checkbox" id="mhtml-only-missing" checked><label for="mhtml-only-missing" style="font-size:14px">Csak azok, amelyekhez még nincs MHTML fájl</label></div>
-        <div class="box" id="mhtml-summary">–</div>
-        <button class="big-btn" id="mhtml-list-btn" disabled>📄 Lista kiírása</button>
-        <div class="box" id="mhtml-result" style="display:none"></div>
-        <div class="info">A listába minden 💙, 📖 és 🛡 cikk kerül a hr.db-ből és a bm.db-ből (sor: azonosító|dátum|cím|webcím), a Cikkek mappába, mhtml_lista_….txt néven. A fájlnevekben az azonosító (…_idHR…_) alapján a telefon megtalálja őket.</div>
-      </div>
-
-      <div class="section">
-        <h3>🔀 Összevonás és duplikációk (<span class="act-db">hr.db</span>)</h3>
-        <button class="big-btn" id="merge-open-btn">🔀 Összevonás egy másik ugyanilyen fájllal…</button>
-        <button class="big-btn2" id="dup-open-btn">👯 Duplikációk keresése…</button>
-        <div class="info">Mindkettő a fejlécben kiválasztott (📰/📚/🏹) adatbázisra vonatkozik.</div>
-      </div>
-
-      <div class="section">
-        <h3>💾 Biztonsági mentés</h3>
-        <div class="check-row" style="border-bottom:none"><input type="checkbox" id="autobackup"><label for="autobackup" style="font-size:14px">Naponta egyszer automatikus mentés indításkor (hr.db, bm.db → Cikkek/Mentes, a legutóbbi 2 marad)</label></div>
-        <button class="big-btn2" id="backup-now-btn">💾 Mentés most</button>
-      </div>
-
-      <div class="section">
-        <h3>🛡 Véletlen dupla érintés ellen</h3>
-        <div class="field-label">Ugyanaz az alsó gomb ennyi másodperc múlva nyomható újra</div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <input type="number" id="btn-lock-sec" class="txt-input" min="0" max="10" step="0.5" inputmode="decimal" style="flex:1;min-width:0">
-          <button class="big-btn2" id="btn-lock-apply" style="flex:1;margin:0">✔ Alkalmaz</button>
+        <div class="section">
+          <h3>📄 MHTML-mentés (Vivaldi MHTML Mentő)</h3>
+          <div class="field-label">Az MHTML fájlok mappája – ha egy cikkhez van ilyen fájl, a 📄 gomb azt nyitja meg</div>
+          <input type="text" id="path-mhtml" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+          <button class="big-btn2" id="mhtml-path-save-btn">💾 Mappa mentése</button>
+          <div class="check-row" style="border-bottom:none"><input type="checkbox" id="mhtml-only-missing" checked><label for="mhtml-only-missing" style="font-size:14px">Csak azok, amelyekhez még nincs MHTML fájl</label></div>
+          <div class="box" id="mhtml-summary">–</div>
+          <button class="big-btn" id="mhtml-list-btn" disabled>📄 Lista kiírása</button>
+          <div class="box" id="mhtml-result" style="display:none"></div>
+          <div class="info">A listába minden 💙, 📖 és 🛡 cikk kerül a hr.db-ből és a bm.db-ből (sor: azonosító|dátum|cím|webcím), a Cikkek mappába, mhtml_lista_….txt néven. A fájlnevekben az azonosító (…_idHR…_) alapján a telefon megtalálja őket.</div>
         </div>
-        <div class="info">Alapértelmezés: 2 mp. Közben a gomb halványabb. Másik gomb azonnal nyomható. 0 = kikapcsolva.</div>
       </div>
+      <div class="set-page" data-page="ai">
+        <div class="section">
+          <h3>🤖 AI-javaslatok</h3>
+          <div class="field-label">Bizonytalan, ha a közös biztosság ennyi % alatt van</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="number" id="ai-limit" class="txt-input" min="0" max="100" step="1" inputmode="numeric" style="flex:1;min-width:0">
+            <button class="big-btn2" id="ai-limit-apply" style="flex:1;margin:0">✔ Alkalmaz</button>
+          </div>
+          <div class="info">Alapértelmezés: 70%. A 🧠 Ellenőrzésben ezek külön szűrhetők, és a kártyán „⚠ bizonytalan” jelet kapnak. Közös %: ha mindhárom AI egyetért, az átlaguk; ha 2:1, a többség átlaga × ⅔.</div>
 
-      <div class="section">
-        <h3>🔧 Védett és törlésre jelölt cikkek</h3>
-        <button class="big-btn2" id="fix-prot-btn" disabled>🔧 Javítás</button>
-        <div class="info">Védett cikk nem lehet egyben 🗑 is. Ha mégis van ilyen, a javítás leveszi a törlés-jelet (a védelem marad).</div>
+          <div class="bulk-box read">
+            <h4>📖 Olvasásra javasoltak jóváhagyása (<span class="act-db">hr.db</span>)</h4>
+            <div class="stepper"><span class="sl">-tól</span><button data-step="bulk-read-from" data-d="-1">−</button><input type="number" id="bulk-read-from" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-read-from" data-d="1">+</button><span class="pc">%</span></div>
+            <div class="stepper"><span class="sl">-ig</span><button data-step="bulk-read-to" data-d="-1">−</button><input type="number" id="bulk-read-to" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-read-to" data-d="1">+</button><span class="pc">%</span></div>
+            <button class="big-btn2" id="bulk-read-view" disabled>👁 Szúrópróba: ezek megnézése</button>
+            <button class="big-btn blue2" id="bulk-read-run" disabled>📖 Jóváhagyom (olvasni)</button>
+          </div>
+
+          <div class="bulk-box del">
+            <h4>🗑 Törlésre javasoltak jóváhagyása (<span class="act-db">hr.db</span>)</h4>
+            <div class="stepper"><span class="sl">-tól</span><button data-step="bulk-del-from" data-d="-1">−</button><input type="number" id="bulk-del-from" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-del-from" data-d="1">+</button><span class="pc">%</span></div>
+            <div class="stepper"><span class="sl">-ig</span><button data-step="bulk-del-to" data-d="-1">−</button><input type="number" id="bulk-del-to" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-del-to" data-d="1">+</button><span class="pc">%</span></div>
+            <button class="big-btn2" id="bulk-del-view" disabled>👁 Szúrópróba: ezek megnézése</button>
+            <button class="big-btn danger" id="bulk-del-run" disabled>🗑 Jóváhagyom és törlöm</button>
+          </div>
+          <div class="info">Csak a még eldöntetlen, nem védett cikkekre vonatkozik. A jóváhagyott cikkek „AI döntötte, te jóváhagytad” jelet kapnak – a Triage ezeket kisebb súllyal veszi figyelembe, mint a saját döntéseidet. A 🗑 jóváhagyás után a cikkek azonnal véglegesen törlődnek (előtte biztonsági mentés; a karcsú soruk a naplóba kerül). 100–100 = csak a 100%-osak.</div>
+        </div>
       </div>
+      <div class="set-page" data-page="del">
+        <div class="section danger-sec">
+          <h3>🗑 Saját törlésre jelöltjeim</h3>
+          <button class="big-btn danger" id="del-all-btn">🗑 Saját törlésre jelöltjeim végleges törlése</button>
+          <div class="info">Véglegesen törli a(z) <span class="act-db">hr.db</span> 🗑 cikkeit (a védetteket kihagyja). Előtte biztonsági mentés készül. A döntéseid indoklással a naplóba kerülnek (📓 Napló fül), a fájlban csak az azonosítójuk marad („látott” lista), hogy ne jöjjenek vissza.</div>
+        </div>
 
-      <p class="info" style="font-size:11px">Színek – hex kód: #rrggbb – pl. #ff5a5a (piros), #4acd8d (zöld), #e8b64a (narancs), #b085f5 (lila)</p>
-      <div class="color-row"><label>Nav gombok ikonjai<br><small style="color:var(--txt3)">⬆⬇🔀↩▲▼</small></label><input type="text" id="col-nav"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-nav"></div></div>
-      <div class="color-row"><label>Címke chipek keret+betű</label><input type="text" id="col-tag"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-tag"></div></div>
-      <div class="color-row"><label>Rovat chip keret+betű</label><input type="text" id="col-domain" class="hex-input" placeholder="#4a9eff"><div class="col-preview" id="prev-domain"></div></div>
-      <div class="color-row"><label>Dátum chip keret+betű</label><input type="text" id="col-date"   class="hex-input" placeholder="#6b7289"><div class="col-preview" id="prev-date"></div></div>
-      <div class="color-row"><label>Cím betűszíne</label><input type="text" id="col-title"  class="hex-input" placeholder="#e8eaf0"><div class="col-preview" id="prev-title"></div></div>
-      <div class="color-row"><label>URL szín</label><input type="text" id="col-url"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-url"></div></div>
-      <div class="color-row"><label>Számok színe<br><small style="color:var(--txt3)">Statisztika sáv</small></label><input type="text" id="col-stats"  class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-stats"></div></div>
-      <p class="info" style="font-size:11px;margin-top:6px">Keretek – üres mező = az alap (halvány) keret. A bekapcsolt gombok a saját színüket kapják.</p>
-      <div class="color-row"><label>Felső gombok kerete<br><small style="color:var(--txt3)">fejléc, ⚙️↩↓🔀📁, mód-gombok, Cím ▾, címke</small></label><input type="text" id="col-btnb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-btnb"></div></div>
-      <div class="color-row"><label>Alsó nagy gombok kerete<br><small style="color:var(--txt3)">🌐 🛡 📖 💙 🗑 ✔</small></label><input type="text" id="col-actb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-actb"></div></div>
-      <div class="color-row"><label>Mezők kerete<br><small style="color:var(--txt3)">keresés, indoklás</small></label><input type="text" id="col-fieldb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-fieldb"></div></div>
-      <div class="color-row"><label>Dobozok kerete<br><small style="color:var(--txt3)">összefoglaló, döntés, AI-vélemény</small></label><input type="text" id="col-boxb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-boxb"></div></div>
-      <div class="color-apply-row">
-        <button class="color-apply-btn" id="color-apply-btn">✅ Alkalmaz</button>
-        <button class="color-reset-btn" id="color-reset-btn">↩ Alapért.</button>
+        <div class="section">
+          <h3>👯 Duplikációk (<span class="act-db">hr.db</span>)</h3>
+          <button class="big-btn2" id="dup-open-btn">👯 Duplikációk keresése…</button>
+          <div class="info">A fejlécben kiválasztott (📰/📚/🏹) adatbázisra vonatkozik. A törölt duplikáció a naplóba kerül.</div>
+        </div>
+
+        <div class="section">
+          <h3>🔧 Védett és törlésre jelölt cikkek</h3>
+          <button class="big-btn2" id="fix-prot-btn" disabled>🔧 Javítás</button>
+          <div class="info">Védett cikk nem lehet egyben 🗑 is. Ha mégis van ilyen, a javítás leveszi a törlés-jelet (a védelem marad).</div>
+        </div>
+      </div>
+      <div class="set-page" data-page="naplo">
+        <div class="section">
+          <h3>📓 Napló – a törölt cikkek</h3>
+          <div class="box" id="naplo-info">–</div>
+          <div class="info">Minden véglegesen törölt, BM-be küldött vagy duplikációként törölt cikk karcsú sora ide kerül (cím, URL, címkék, döntés, indoklás, az AI véleménye) – a hosszú AI-tartalom nélkül. Böngészés közben ezt a fájlt semmi nem nyitja meg, ezért a hr.db és a bm.db kicsi és gyors marad. A Triage ebből tanul.<br>⏳ <b>Megjegyzésre vár:</b> törölt cikk, amelyhez se te, se az AI nem írt indoklást, de van AI-tartalma – a tartalom addig a naplóban marad, amíg az AI egy mondatos megjegyzést nem ír belőle (Triage), utána törlődik.</div>
+        </div>
+
+        <div class="section">
+          <h3>✂️ Szétválasztás</h3>
+          <div class="box" id="split-info">–</div>
+          <button class="big-btn" id="split-btn" disabled>✂️ Átrakás a naplóba</button>
+          <div class="info">Azok a cikkek, amelyek a „látott” (véglegesen törölt / BM-be küldött) listán vannak, mégis a fájlban maradtak – például mert a laptopos hr.db másolata a Triage döntésnaplóját is tartalmazza. Átkerülnek a naplóba, a fájlból törlődnek. Előtte biztonsági mentés készül.</div>
+        </div>
+
+        <div class="section">
+          <h3>🗜 Tömörítés</h3>
+          <div id="vacuum-btns" style="display:flex;flex-direction:column;gap:8px"></div>
+          <div class="info">Törlés után a fájl mérete magától nem csökken – a tömörítés kiírja belőle az üres helyet. Nagy fájlnál fél-egy percig is eltarthat; közben ne zárd be az appot.</div>
+        </div>
+        <div class="box" id="naplo-result" style="display:none;white-space:pre-wrap"></div>
+      </div>
+      <div class="set-page" data-page="csere">
+        <div class="section">
+          <h3>📦 Csere a laptoppal</h3>
+          <div class="box" id="csere-info">–</div>
+          <button class="big-btn" id="csere-in-btn" disabled>📥 Telefonra csomag beolvasása</button>
+          <button class="big-btn blue2" id="csere-out-btn" disabled>📤 Laptopnak fájl készítése</button>
+          <div class="box" id="csere-result" style="display:none;white-space:pre-wrap"></div>
+          <div class="info">📥 A Triage telefonra_….db csomagjait a Cikkek/Csere mappából olvassa be: új cikkek és AI-javaslatok. A te döntéseidet soha nem írja felül, és a már eltávolított cikkeket nem hozza vissza. Beolvasás után a fájl a Csere/beolvasva mappába kerül.<br>📤 A laptopnak_….db fájlba a legutóbbi 📤 óta hozott döntéseid kerülnek (indoklással), és a naplóból a még ki nem ment törölt / BM-be küldött hr-cikkek. Csak a hr.db-ből.</div>
+        </div>
+
+        <div class="section">
+          <h3>🔀 Összevonás (<span class="act-db">hr.db</span>)</h3>
+          <button class="big-btn" id="merge-open-btn">🔀 Összevonás egy másik ugyanilyen fájllal…</button>
+          <div class="info">A fejlécben kiválasztott (📰/📚/🏹) adatbázisra vonatkozik. Ami a másik fájlban már véglegesen törölt, itt is törlődik – a naplóba kerül.</div>
+        </div>
+      </div>
+      <div class="set-page" data-page="look">
+        <div class="section">
+          <h3>🛡 Véletlen dupla érintés ellen</h3>
+          <div class="field-label">Ugyanaz az alsó gomb ennyi másodperc múlva nyomható újra</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="number" id="btn-lock-sec" class="txt-input" min="0" max="10" step="0.5" inputmode="decimal" style="flex:1;min-width:0">
+            <button class="big-btn2" id="btn-lock-apply" style="flex:1;margin:0">✔ Alkalmaz</button>
+          </div>
+          <div class="info">Alapértelmezés: 2 mp. Közben a gomb halványabb. Másik gomb azonnal nyomható. 0 = kikapcsolva.</div>
+        </div>
+
+        <div class="section" style="border-bottom:none">
+          <h3>🎨 Színek</h3>
+          <p class="info" style="font-size:11px">Színek – hex kód: #rrggbb – pl. #ff5a5a (piros), #4acd8d (zöld), #e8b64a (narancs), #b085f5 (lila)</p>
+          <div class="color-row"><label>Nav gombok ikonjai<br><small style="color:var(--txt3)">⬆⬇🔀↩▲▼</small></label><input type="text" id="col-nav"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-nav"></div></div>
+          <div class="color-row"><label>Címke chipek keret+betű</label><input type="text" id="col-tag"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-tag"></div></div>
+          <div class="color-row"><label>Rovat chip keret+betű</label><input type="text" id="col-domain" class="hex-input" placeholder="#4a9eff"><div class="col-preview" id="prev-domain"></div></div>
+          <div class="color-row"><label>Dátum chip keret+betű</label><input type="text" id="col-date"   class="hex-input" placeholder="#6b7289"><div class="col-preview" id="prev-date"></div></div>
+          <div class="color-row"><label>Cím betűszíne</label><input type="text" id="col-title"  class="hex-input" placeholder="#e8eaf0"><div class="col-preview" id="prev-title"></div></div>
+          <div class="color-row"><label>URL szín</label><input type="text" id="col-url"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-url"></div></div>
+          <div class="color-row"><label>Számok színe<br><small style="color:var(--txt3)">Statisztika sáv</small></label><input type="text" id="col-stats"  class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-stats"></div></div>
+          <p class="info" style="font-size:11px;margin-top:6px">Keretek – üres mező = az alap (halvány) keret. A bekapcsolt gombok a saját színüket kapják.</p>
+          <div class="color-row"><label>Felső gombok kerete<br><small style="color:var(--txt3)">fejléc, ⚙️↩↓🔀📁, mód-gombok, Cím ▾, címke</small></label><input type="text" id="col-btnb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-btnb"></div></div>
+          <div class="color-row"><label>Alsó nagy gombok kerete<br><small style="color:var(--txt3)">🌐 🛡 📖 💙 🗑 ✔</small></label><input type="text" id="col-actb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-actb"></div></div>
+          <div class="color-row"><label>Mezők kerete<br><small style="color:var(--txt3)">keresés, indoklás</small></label><input type="text" id="col-fieldb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-fieldb"></div></div>
+          <div class="color-row"><label>Dobozok kerete<br><small style="color:var(--txt3)">összefoglaló, döntés, AI-vélemény</small></label><input type="text" id="col-boxb" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-boxb"></div></div>
+          <div class="color-apply-row">
+            <button class="color-apply-btn" id="color-apply-btn">✅ Alkalmaz</button>
+            <button class="color-reset-btn" id="color-reset-btn">↩ Alapért.</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

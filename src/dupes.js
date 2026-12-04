@@ -184,16 +184,13 @@ export function createDupes(env) {
     const msg = `Véglegesen törlöd a #${id} cikket?${victim.protected ? '\n🛡 Ez a cikk védett!' : ''}\n\n${victim.title || victim.url}\n\n` +
       `A #${keep.id} cikk marad` + (moved ? ` – ennek adatai frissülnek (${moved}).` : '.') + '\nEz nem vonható vissza.';
     if (!confirm(msg)) return;
+    if (!env.naplo.isOpen()) { toast('❌ A napló (naplo.db) nincs megnyitva – a törlés most nem lehetséges', 4000); return; }
     try {
       if (sets.length) { params.push(keep.id); await run(`UPDATE bookmarks SET ${sets.join(', ')} WHERE id = ?`, params); }
-      if (db() === 'hr') {                                // hr.db: a törölt sor a 📤 Laptopnak fájlba kerül, a megmaradó módosítottnak számít
-        await run(`INSERT OR REPLACE INTO kimeno (${DATA_COLS.join(', ')}) SELECT ${DATA_COLS.join(', ')} FROM bookmarks WHERE id = ?`, [id]);
-        await run('DELETE FROM valtozott WHERE uid = ?', [victim.uid]);
-        if (sets.length) await run('INSERT OR IGNORE INTO valtozott (uid) VALUES (?)', [keep.uid]);
-      }
-      await run('DELETE FROM bookmarks WHERE id = ?', [id]);
-      // a törölt cikk azonosítója a „látott” listára kerül, hogy egy összevonás vagy csomag ne hozza vissza
-      await run('INSERT OR REPLACE INTO latott (uid, url, deleted_at) VALUES (?, ?, ?)', [victim.uid, victim.url || '', new Date().toISOString().slice(0, 10)]);
+      // hr.db: a megmaradó módosítottnak számít (a következő 📤 Laptopnak fájlba kerül)
+      if (db() === 'hr' && sets.length) await run('INSERT OR IGNORE INTO valtozott (uid) VALUES (?)', [keep.uid]);
+      // a törölt sor: napló (mod = dupla) + „látott” lista (hogy egy összevonás vagy csomag ne hozza vissza) + törlés
+      await env.naplo.remove(db(), 'id = ?', [id], 'dupla');
       st.dirty = true;
       st.groups[gIdx] = g.filter(x => x.id !== id);
       if (st.groups[gIdx].length < 2) st.groups.splice(gIdx, 1);

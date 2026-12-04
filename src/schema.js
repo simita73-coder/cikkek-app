@@ -53,11 +53,7 @@ export function schemaSql(schema = 'main') {
     `CREATE TABLE IF NOT EXISTS ${schema}.fetch_log (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT, feed_name TEXT, count INTEGER)`,
   ];
 }
-/**
- * A telefonon eltávolított cikkek (végleges törlés, BM-be küldés) adatai a következő 📤 Laptopnak fájlig
- * (a Triage ezekből is tanul). Az app saját táblája; a laptopos programok nem használják.
- */
-export const KIMENO_SQL = tableSql('main', 'kimeno');
+// (v1.3: a régi „kimeno” tábla helyett az eltávolított cikkek a naplóba kerülnek – naplo.js)
 
 // ── URL-normalizálás (a Hír-Radar normalize_url_fetch / cikkek_schema.normalize_url) ──
 const FETCH_TRACKING_PARAMS = new Set(['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id', 'utm_reader',

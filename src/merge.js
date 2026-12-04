@@ -2,7 +2,7 @@
 // A megnyitott (aktív) adatbázisba ír, a másik fájlt ATTACH-csal csak olvassa; előtte biztonsági másolat készül.
 // A párosítás az állandó cikk-azonosító (uid) alapján megy. Mindkét irányú unió:
 //   • csak a másikban lévő cikk bekerül (kivéve, ha itt már véglegesen törölted – „latott”)
-//   • a másikban véglegesen törölt cikk itt is törlődik
+//   • a másikban véglegesen törölt cikk itt is törlődik (v1.3: karcsú sora a naplóba kerül – naplo.js)
 //   • közös cikknél: a frissebb döntés nyer (decided_at), a védelem „vagy”, a címkék egyesülnek (tag_clean szabályai),
 //     a jegyzet a hosszabb, a többi mező az elsődleges oldalé (ha ott üres, a másiké)
 import { normalizeTags, splitTags } from './tags.js';
@@ -130,7 +130,7 @@ export function createMerge(env) {
       `Megnyitott: <b>${fmt(nA)}</b> cikk · másik fájl: <b>${fmt(nB)}</b>`,
       `Csak a másikban: <b>${fmt(onlyB)}</b> (bekerül) · közös: <b>${fmt(both)}</b> (ebből eltérő: <b>${fmt(diff)}</b>)`,
       skipped ? `Itt már véglegesen törölted, a másikban még megvan: <b>${fmt(skipped)}</b> (nem jön vissza)` : '',
-      o.latott ? `A másikban véglegesen törölt, itt még meglévő: <b>${fmt(gone)}</b> (itt is törlődik) · új „látott” azonosító: <b>${fmt(newLat)}</b>` : '',
+      o.latott ? `A másikban véglegesen törölt, itt még meglévő: <b>${fmt(gone)}</b> (itt is törlődik – a naplóba kerül) · új „látott” azonosító: <b>${fmt(newLat)}</b>` : '',
       `🏷 Javítandó címkéjű sor: <b>${fmt(bad)}</b> – az eredményben mind egységes alakú lesz`,
     ].filter(Boolean);
   }
@@ -146,6 +146,10 @@ export function createMerge(env) {
         const l0 = await qVal('SELECT COUNT(*) FROM main.latott');
         await run(`INSERT OR IGNORE INTO main.latott (uid, url, deleted_at) SELECT uid, url, deleted_at FROM ${ATT}.latott`);
         res.latott = (await qVal('SELECT COUNT(*) FROM main.latott')) - l0;
+        // ami így eltűnik, a naplóba kerül (mod = osszevonas); a 📤 Laptopnak fájlba is bekerül
+        const t = new Date(), now = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`;
+        await run(env.naplo.insertSql('main.bookmarks', 'uid IN (SELECT l.uid FROM main.latott l)', "'osszevonas'", db(), 0), [now]);
+        if (db() === 'hr') await run('DELETE FROM main.valtozott WHERE uid IN (SELECT uid FROM main.latott)');
         res.gone = (await run('DELETE FROM main.bookmarks WHERE uid IN (SELECT uid FROM main.latott)')).changes || 0;
         log(`  véglegesen törölt (a másikban): ${fmt(res.gone)} cikk törölve · új „látott” azonosító: ${fmt(res.latott)}`);
       }
@@ -262,7 +266,7 @@ export function createMerge(env) {
         log('  biztonsági másolat készül…', 1);
         const dst = await backup();
         log(`  mentés: ${dst.replace(/^.*\//, '')}`, 2);
-        await withAttached(otherPath(), () => mergeRun(log, prim()));
+        await env.naplo.withAttached(db(), () => withAttached(otherPath(), () => mergeRun(log, prim())));
         log('  ✔ kész');
       } catch (e) { fail = true; log('  ❌ ' + errText(e) + ' – semmi nem változott'); }
       box.className = 'box ' + (fail ? 'no' : 'ok');

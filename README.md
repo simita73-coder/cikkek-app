@@ -1,18 +1,36 @@
-# Cikkek – v1.2
+# Cikkek – v1.3
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
 A fejléc 📰 HR / 📚 BM gombjával lehet váltani köztük.
+
+## A kód térképe (melyik fájlban mi van)
+
+| Fájl | Mi van benne |
+|---|---|
+| `src/main.js` | a fő rész: megnyitás, lista, kártya, gombok, szűrők (📁 ❓ 🧠), keresés, címkék, AI-jóváhagyás, 📚 BM-be küldés, megosztás, MHTML, mentés – fejléces szakaszokra (`// ── … ──`) bontva |
+| `src/naplo.js` | 📓 a napló (naplo.db): eltávolítás a naplón át, a régi `kimeno` átköltöztetése, szétválasztás, a 📤 csomag naplórésze |
+| `src/naplo-ful.js` | a ⚙️ 📓 Napló fül felülete: összesítés, ✂️ szétválasztás, 🗜 tömörítés |
+| `src/csere.js` | 📦 csere a laptoppal: 📥 Telefonra csomag beolvasása, 📤 Laptopnak fájl |
+| `src/settings-tabs.js` | a ⚙️ Beállítások fülei |
+| `src/merge.js` | 🔀 összevonás egy másik ugyanilyen fájllal |
+| `src/dupes.js` | 👯 duplikációk |
+| `src/schema.js` | a közös tábla-felépítés, URL-normalizálás, cikk-azonosító (uid) |
+| `src/tags.js` | címke-normalizálás, egyesítés |
+| `www/index.html` | a felület (HTML + CSS) |
+| `android-extra/CikkPlugin.java` | a natív rész: SQLite, fájlok, linknyitás, megosztás |
+| `teszt/` | gépi teszt (a natív rész node:sqlite-utánzattal) – lásd lent |
 
 ## Fájlok a telefonon
 
 ```
 Norbi/Cikkek/
   hr.db, bm.db, (hb.db)      ← a DB Kezelő „🔄 Cikkek átalakítás” Telefon mappájából
+  naplo.db                    ← a törölt cikkek naplója (v1.3; ha nincs, létrejön)
   MHTML/                      ← offline mentett cikkek (Vivaldi MHTML Mentő)
   Csere/                      ← 📥 telefonra_….db (Triage) és 📤 laptopnak_….db
   Csere/beolvasva/            ← a már beolvasott csomagok
-  Mentes/                     ← napi automatikus mentés (fájlonként a legutóbbi 2)
+  Mentes/                     ← napi automatikus mentés: hr, bm, naplo (fájlonként a legutóbbi 2)
 ```
 A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 
@@ -36,13 +54,34 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
   A határ (alap 70%) alatt „⚠ bizonytalan”.
 - Közös %: ha mindhárom egyetért, az átlag; ha 2:1, a többség átlaga × ⅔ (ezt a Triage számolja).
 
-## Beállítások
+## Beállítások (fülek, v1.3)
 
-- **📦 Csere:** 📥 Telefonra csomag beolvasása · 📤 Laptopnak fájl készítése (csak a hr.db).
-- **🤖 AI-javaslatok:** bizonytalansági határ; 📖 és 🗑 javaslatok tömeges jóváhagyása %-tól %-ig,
-  👁 szúrópróbával (pontosan azokat mutatja). A jóváhagyott sorok: `decided_by = 'ai_ok'`.
-- 🗑 Saját törlésre jelöltjeim végleges törlése · 📄 MHTML-lista · 🔀 Összevonás · 👯 Duplikációk ·
-  💾 Mentés · 🛡 Dupla érintés elleni védelem · 🔧 Védett+törölni javítás · színek.
+A legutóbb nézett fül megmarad; egy fül adatai akkor számolódnak, amikor megnyitod.
+
+- **📂 Fájlok:** engedély, útvonalak (hr, bm, hb, naplo), 💾 biztonsági mentés, 📄 MHTML-lista.
+- **🤖 AI:** bizonytalansági határ; 📖 és 🗑 javaslatok tömeges jóváhagyása %-tól %-ig, 👁 szúrópróbával.
+  A jóváhagyott sorok: `decided_by = 'ai_ok'`.
+- **🗑 Törlés:** saját törlésre jelöltjeim végleges törlése · 👯 duplikációk · 🔧 védett+törölni javítás.
+- **📓 Napló:** összesítés · ✂️ szétválasztás · 🗜 tömörítés (VACUUM).
+- **🔄 Csere:** 📥 Telefonra csomag beolvasása · 📤 Laptopnak fájl · 🔀 összevonás.
+- **🎨 Kinézet:** dupla érintés elleni védelem · színek.
+
+## 📓 Napló (naplo.db, v1.3)
+
+Minden eltávolított cikk (végleges törlés, AI-jóváhagyott törlés, 📚 BM-be küldés, duplikáció, összevonás)
+**karcsú sora** a naplóba kerül – egy tranzakcióban a törléssel (ATTACH). Napló nélkül az app nem töröl.
+
+- Mezők: `uid` (kulcs), url, title, domain, source, category, custom_tags, datum, decision, decided_by, decided_at,
+  reason, protected, ai_decision, ai_score, ai_reason, **megjegyzes**, **megj_kell**, **tartalom**, **forras** (hr/bm/hb),
+  **mod** (torles/bm/dupla/osszevonas/latott), naplozva, **kiment**.
+- A hosszú AI-tartalom (`note`) nem kerül át – kivéve, ha egy 🗑 cikkhez se saját indoklás, se egyetértő AI-indoklás
+  nincs: ilyenkor `megj_kell = 1` és a tartalom a `tartalom` mezőben vár, amíg a Triage egymondatos megjegyzést
+  nem ír belőle (utána a tartalom törlendő). Ha az AI is törlést javasolt, az AI indoklása a `megjegyzes`.
+- A Triage a `mod = 'dupla'` sorokat ne vegye döntésnek (a megmaradó cikk viszi a döntést).
+- A régi `kimeno` tábla tartalma az első megnyitáskor a naplóba költözik (a `mod` a döntésből), a tábla kiürül.
+- **Szétválasztás:** a „látott” listán lévő, mégis a fájlban maradt cikkek (pl. a laptopos hr.db másolatában)
+  a naplóba kerülnek (`mod = latott`, `kiment = 1` – a laptopon már megvannak).
+- Átlagos méret: ~0,4 kB / cikk (a hr.db-ben ~0,6 kB + az AI-tartalom).
 
 ## Adatszabályok (a laptopos programoknak is)
 
@@ -55,11 +94,11 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
   (AI címkék) mező tartalma minden fájl első megnyitásakor EGYSZER hozzáadódik (`meta.ck_tags_atmasolva`);
   a `tags` mező érintetlen marad (biztonsági másolat), de az app már nem használja.
 - **Laptopnak fájl** (`meta.kind = laptopnak`): a `bookmarks` táblában a legutóbbi 📤 óta módosított cikkek
-  (`valtozott` tábla) és az eltávolított cikkek (`kimeno` tábla: végleges törlés, AI-jóváhagyott törlés,
-  BM-be küldés, duplikáció-törlés) teljes sorai; plusz a teljes `latott` lista.
-  Ha egy sor döntése üres, a döntést a telefonon visszavontad.
+  (`valtozott` tábla) teljes sorai, és a naplóból a még ki nem ment hr-cikkek (`forras = 'hr' AND kiment = 0`,
+  a karcsú mezőkkel; a `note` csak a megjegyzésre várók tartalma); plusz a teljes `latott` lista.
+  A 📤 után a naplósorok `kiment = 1` jelet kapnak. Ha egy sor döntése üres, a döntést a telefonon visszavontad.
 - Eltávolításkor a cikk azonosítója a `latott` listára kerül, így semmi nem hozza vissza.
-- Az app saját táblái a hr.db-ben: `kimeno`, `valtozott`; a `meta` táblában `last_export`.
+- Az app saját táblája a hr.db-ben: `valtozott`; a `meta` táblában `last_export`. (A v1.0–v1.2 `kimeno` táblája üres marad.)
 
 ## Építés (GitHub)
 
@@ -69,7 +108,18 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 
 AppId: `hu.norbi.cikkek` – külön app, a Hír-Radar Mobil és a BM Mobil mellett is fut.
 
+## Gépi teszt (`teszt/`)
+
+A felület jsdom-ban fut, a natív részt (CikkPlugin) egy node:sqlite-utánzat helyettesíti, Android-szerű
+viselkedéssel (a lekérdezések paraméterei szövegként kötődnek, az ATTACH nem hoz létre új fájlt).
+Node 22+ kell: `npm run build`, majd `cd teszt && npm install && node run.mjs`.
+
 ## Verziók
+
+- **v1.3** – 📓 Napló (naplo.db): minden eltávolított cikk karcsú sora oda kerül (a régi `kimeno` helyett), a hr.db / bm.db
+  kicsi marad; ✂️ szétválasztás és 🗜 tömörítés; a ⚙️ Beállítások fülekre bontva; a mód-gombok sora a keresősáv fölé
+  került (v1.2.1); a 📤 Laptopnak fájl Androidon is létrejön (előbb létrehozza, aztán csatolja); kód: a Csere a saját
+  fájljába (csere.js) került.
 
 - **v1.2** – ❓ Hiányzó adat szűrő (a BM Mobilból); bővebb keresés (címkék, domain, AI jegyzet), a bejelölés megmarad;
   egy címke mező: a régi AI címkék egyszer átkerülnek a címkék közé, a kártyán már nem külön.
