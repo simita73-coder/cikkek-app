@@ -42,11 +42,27 @@ jobs:
       - name: Szinkronizálás
         run: npx cap sync android
 
+      # A letöltött Gradle/Maven-csomagok megőrzése a következő buildhez (gyorsabb, kevesebb letöltés)
+      - name: Gradle-gyorsítótár
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'scripts/patch_android.py') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # Ha a Maven-tároló épp visszautasít (429 Too Many Requests), 1 perc múlva újrapróbálja (legfeljebb 3-szor)
       - name: APK építése
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          for i in 1 2 3; do
+            ./gradlew assembleDebug --no-daemon && exit 0
+            echo "A build nem sikerült ($i. próba) – 60 mp múlva újra"
+            sleep 60
+          done
+          exit 1
 
       - name: APK előkészítése
         run: cp android/app/build/outputs/apk/debug/app-debug.apk cikkek.apk
