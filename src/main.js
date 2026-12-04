@@ -254,7 +254,8 @@ function paintDbSwitch() {
   b.textContent = DB_NAMES[act];
   b.className = 'hb sw-' + act;
   b.disabled = openDbs().length < 2;
-  $('export-btn').style.display = act === 'hr' && DBS.hr.open && DBS.bm.open ? '' : 'none';
+  // 📚 BM-be küldés: HR és HB nézetben (v1.4), ha a bm.db is nyitva van
+  $('export-btn').style.display = (act === 'hr' || act === 'hb') && DBS[act].open && DBS.bm.open ? '' : 'none';
   const d = DBS[act];
   setDbLabel(d.open ? `${DB_FILES[act]} · ${(d.size / 1048576).toFixed(d.size > 10485760 ? 0 : 1)} MB · ${openDbs().map(k => DB_FILES[k]).join(' + ')}` : 'Nincs megnyitott adatbázis');
 }
@@ -687,7 +688,8 @@ async function refreshStats() {
     for (const [d, n, p] of rows) { total += n; prot += (p || 0); by[d] = n; }
     const ai = await q(act, `SELECT COUNT(*), SUM(CASE WHEN COALESCE(ai_score, 0) < CAST(? AS INTEGER) THEN 1 ELSE 0 END) FROM bookmarks WHERE COALESCE(decision, '') = '' AND COALESCE(ai_decision, '') <> ''`, [aiLimit]);
     let exp = 0;
-    if (DBS.hr.open) exp = await qVal('hr', "SELECT COUNT(*) FROM bookmarks WHERE decision IN ('menteni', 'olvasni')");
+    const expDb = act === 'hb' ? 'hb' : 'hr';               // a 📚 gomb száma: a megjelenített HR / HB fájlé
+    if (DBS[expDb].open) exp = await qVal(expDb, "SELECT COUNT(*) FROM bookmarks WHERE decision IN ('menteni', 'olvasni')");
     if (tok !== statsTok) return;
     $('stat-total').textContent = fmt(total); $('stat-seen').textContent = fmt((by[''] || 0) + (by.olvasni || 0) + (by.menteni || 0));
     $('stat-marked').textContent = fmt(by.menteni || 0); $('stat-read').textContent = fmt(by.olvasni || 0);
@@ -1362,24 +1364,28 @@ $('tags-save-btn').onclick = async () => {
   } catch (e) { toast('❌ ' + errText(e), 4000); }
 };
 
-// ── 📚 BM-be küldés (hr.db → bm.db) ─────────────────────────────────────────────
-// A 💙 és 📖 cikkek átkerülnek a bm.db-be (a döntésükkel, indoklásukkal, címkéikkel, AI-adataikkal), a hr.db-ből
-// pedig eltűnnek (karcsú soruk a naplóba kerül – mod = bm –, az azonosítójuk a „látott” listára).
+// ── 📚 BM-be küldés (hr.db → bm.db, v1.4 óta hb.db → bm.db is) ─────────────────
+// A 💙 és 📖 cikkek átkerülnek a bm.db-be (a döntésükkel, indoklásukkal, címkéikkel, AI-adataikkal), a forrásból
+// pedig eltűnnek (karcsú soruk a naplóba kerül – mod = bm, forras = hr / hb –, az azonosítójuk a „látott” listára).
+// A forrás a megjelenített adatbázis: 📰 HR vagy 🏹 HB.
 const EXP_COND = "decision IN ('menteni', 'olvasni')";
+let expSrc = 'hr';
 $('export-btn').onclick = async () => {
-  if (!DBS.hr.open || !DBS.bm.open) { toast('⚠️ A hr.db és a bm.db is legyen megnyitva'); return; }
-  $('exp-result').style.display = 'none';
+  expSrc = act === 'hb' ? 'hb' : 'hr';
+  if (!DBS[expSrc].open || !DBS.bm.open) { toast(`⚠️ A ${DB_FILES[expSrc]} és a bm.db is legyen megnyitva`); return; }
+  $('exp-result').style.display = 'none'; $('exp-result').textContent = '';     // az előző küldés eredménye ne maradjon ott
   $('exp-run-btn').disabled = true;
   $('exp-summary').textContent = 'Számolás…';
+  $('exp-src').textContent = DB_FILES[expSrc];
   showModal('export-modal-overlay');
   try {
-    const rows = await q('hr', `SELECT decision, COUNT(*), SUM(protected) FROM bookmarks WHERE ${EXP_COND} GROUP BY decision`);
+    const rows = await q(expSrc, `SELECT decision, COUNT(*), SUM(protected) FROM bookmarks WHERE ${EXP_COND} GROUP BY decision`);
     const c = { menteni: [0, 0], olvasni: [0, 0] };
     rows.forEach(([d, n, p]) => { c[d] = [n, p || 0]; });
     const n = c.menteni[0] + c.olvasni[0];
     $('exp-summary').innerHTML = `💙 Menteni: <b>${fmt(c.menteni[0])}</b> · 📖 Olvasni: <b>${fmt(c.olvasni[0])}</b>` +
       (c.menteni[1] + c.olvasni[1] ? ` · 🛡 védett: <b>${fmt(c.menteni[1] + c.olvasni[1])}</b>` : '') +
-      `<br>Cél: <span class="mono">${esc(getPath('bm'))}</span>`;
+      `<br>Honnan: <b>${esc(DB_FILES[expSrc])}</b> · cél: <span class="mono">${esc(getPath('bm'))}</span>`;
     $('exp-run-btn').disabled = !n;
     if (!n) $('exp-summary').innerHTML += '<br>Nincs küldhető cikk (💙 vagy 📖 jelölésű).';
   } catch (e) { $('exp-summary').textContent = '❌ ' + errText(e); }
@@ -1390,7 +1396,8 @@ $('exp-run-btn').onclick = async () => {
   btn.disabled = true; out.style.display = 'none';
   try {
     const cols = DATA_COLS;
-    const items = (await q('hr', `SELECT ${cols.join(', ')} FROM bookmarks WHERE ${EXP_COND}`)).map(r => { const o = {}; cols.forEach((c, i) => { o[c] = r[i]; }); return o; });
+    const src = expSrc;
+    const items = (await q(src, `SELECT ${cols.join(', ')} FROM bookmarks WHERE ${EXP_COND}`)).map(r => { const o = {}; cols.forEach((c, i) => { o[c] = r[i]; }); return o; });
     if (!items.length) { toast('Nincs küldhető cikk'); return; }
     const existing = new Map();
     for (let i = 0; i < items.length; i += 400) {
@@ -1417,11 +1424,15 @@ $('exp-run-btn').onclick = async () => {
       } else {
         const rec = { ...it };
         rec.custom_tags = tags;
-        rec.category = it.ai_status === 'OK' && it.category ? it.category : (it.source || it.category || '');
+        // HR: a kategória az AI-é (ha van), különben a rovat · HB: a saját kategóriája (az AI-é)
+        rec.category = src === 'hb' ? (it.category || it.source || '')
+          : (it.ai_status === 'OK' && it.category ? it.category : (it.source || it.category || ''));
         rec.title = it.orig_title || it.title || '';
         rec.domain = it.domain || domainOf(it.url, it.source || '');
         rec.add_date = it.pub_date || it.add_date || dateStr();
-        rec.status = BM_STATUS; rec.origin = it.origin || 'hr'; rec.updated_at = now; rec.sent_at = '';
+        // HB: megmarad a saját BM-állapota (pl. „ÚJ FOGÁS (Bot)”), ahogy a HunterBot is a BM-be írta volna
+        rec.status = src === 'hb' && it.status ? it.status : BM_STATUS;
+        rec.origin = it.origin || src; rec.updated_at = now; rec.sent_at = '';
         ops.push({ sql: `INSERT INTO bookmarks (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, params: cols.map(c => (rec[c] == null ? (c === 'ai_score' ? null : '') : rec[c])) });
         ins++;
       }
@@ -1429,10 +1440,10 @@ $('exp-run-btn').onclick = async () => {
     await inTx('bm', () => batchAll('bm', ops));
     // a bm.db-ben már „látott” (régen törölt) azonosító ne akadályozza: most újra a gyűjtemény része
     await batchAll('bm', items.map(x => ({ sql: 'DELETE FROM latott WHERE uid = ?', params: [x.uid] })));
-    const k = await removeRows('hr', EXP_COND, [], 'bm');
+    const k = await removeRows(src, EXP_COND, [], 'bm');
     lastAction = null; allTagsCache = null;
     out.className = 'box ok'; out.style.display = '';
-    out.innerHTML = `✅ Kész!<br>Új cikk a bm.db-ben: <b>${fmt(ins)}</b><br>Már megvolt, frissítve: <b>${fmt(upd)}</b><br>A hr.db-ből eltávolítva: <b>${fmt(k)}</b> (a döntésük a naplóba került)`;
+    out.innerHTML = `✅ Kész!<br>Új cikk a bm.db-ben: <b>${fmt(ins)}</b><br>Már megvolt, frissítve: <b>${fmt(upd)}</b><br>A ${esc(DB_FILES[src])}-ből eltávolítva: <b>${fmt(k)}</b> (a döntésük a naplóba került)`;
     toast(`📚 ${fmt(ins + upd)} cikk a BM-ben`, 3500);
     await loadRecords(); scheduleStats(0);
   } catch (e) {

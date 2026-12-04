@@ -1,4 +1,4 @@
-# Cikkek – v1.3
+# Cikkek – v1.4
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -43,7 +43,7 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 - Módok: 🧠 Ellenőrzés · 🛡 védett · 💙 menteni · 📖 olvasni · 🗑 törölni · ✨ mind (új + 💙 + 📖)
 - Alsó sor: 🌐/📄 megnyitás (rövid: offline MHTML, hosszú: web) · 🛡 · 📖 · 💙 · 🗑 · ✔ AI javaslatának elfogadása
 - 💾 Indoklás: már eldöntött cikknél csak az indoklást menti
-- 📚 (fejléc): a hr.db 💙/📖 cikkeinek átküldése a bm.db-be
+- 📚 (fejléc): a hr.db – HB nézetben a hb.db – 💙/📖 cikkeinek átküldése a bm.db-be
 
 ## 🧠 Ellenőrzés
 
@@ -115,6 +115,8 @@ viselkedéssel (a lekérdezések paraméterei szövegként kötődnek, az ATTACH
 Node 22+ kell: `npm run build`, majd `cd teszt && npm install && node run.mjs`.
 
 ## Verziók
+
+- **v1.4** – 📚 BM-be küldés 🏹 HB nézetben is (a hb.db 💙/📖 cikkei; a HB-s BM-állapot és kategória megmarad).
 
 - **v1.3** – 📓 Napló (naplo.db): minden eltávolított cikk karcsú sora oda kerül (a régi `kimeno` helyett), a hr.db / bm.db
   kicsi marad; ✂️ szétválasztás és 🗜 tömörítés; a ⚙️ Beállítások fülekre bontva; a mód-gombok sora a keresősáv fölé
