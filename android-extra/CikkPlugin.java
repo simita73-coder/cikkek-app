@@ -1,14 +1,21 @@
 package __PACKAGE__;
 
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteStatement;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.PowerManager;
 import android.provider.Settings;
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSArray;
@@ -40,7 +47,9 @@ import java.util.Random;
  *  - azonosító-listák egyetlen szövegben (nagy táblákhoz), magyar ékezetes kisbetűs kereséssel,
  *  - webcím megnyitása az alapértelmezett böngészőben,
  *  - a böngészőből "Megosztás" menüvel érkező link fogadása,
- *  - fájlmásolás / listázás / saját biztonsági másolat törlése (az összevonás előtti mentéshez).
+ *  - fájlmásolás / listázás / saját biztonsági másolat törlése (az összevonás előtti mentéshez),
+ *  - v1.5: a Hír-Radar háttér-gyűjtő (GyujtoWorker) beállítása, indítása, állapota; értesítési engedély,
+ *    akkumulátorkímélő alóli kivétel.
  */
 @CapacitorPlugin(name = "CikkNative")
 public class CikkPlugin extends Plugin {
@@ -48,6 +57,9 @@ public class CikkPlugin extends Plugin {
     private static final Locale HU = Locale.forLanguageTag("hu-HU");
 
     private final Map<String, SQLiteDatabase> dbs = new HashMap<>();
+
+    /** A futó példány: a háttér-gyűjtő (GyujtoWorker) ezen keresztül szól az appnak, ha az nyitva van. */
+    static volatile CikkPlugin peldany;
 
     // A megosztással érkezett, még fel nem dolgozott szöveg
     private String pendingText = null;
@@ -68,6 +80,7 @@ public class CikkPlugin extends Plugin {
 
     @Override
     public void load() {
+        peldany = this;
         readShareIntent(getActivity().getIntent());
     }
 
@@ -851,6 +864,176 @@ public class CikkPlugin extends Plugin {
                 }
             }
             call.reject("Nincs alkalmazás, amely megnyitná az MHTML fájlt");
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    // ------------------------------------------------------------------ 📡 Hír-Radar gyűjtő (v1.5)
+    // A gyűjtés a GyujtoWorker-ben fut (WorkManager); ezek a metódusok csak beállítják, indítják, lekérdezik.
+
+    /** A háttér-gyűjtő eseménye az appnak (kezd / halad / vege) – csak ha az app épp fut. */
+    static void gyujtesEsemeny(String tipus, JSObject adat) {
+        CikkPlugin p = peldany;
+        if (p == null) {
+            return;
+        }
+        try {
+            adat.put("tipus", tipus);
+            p.notifyListeners("gyujtes", adat);
+        } catch (Exception ignored) {
+            // az app közben bezárult
+        }
+    }
+
+    private SharedPreferences gyujtoPrefs() {
+        return getContext().getSharedPreferences(GyujtoWorker.PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** Beállítások: be, orak, ertesites, hrPath, feedsPath; ujra=true: az időzítés újraszámolása. */
+    @PluginMethod
+    public void gyujtoBeallit(PluginCall call) {
+        try {
+            SharedPreferences sp = gyujtoPrefs();
+            SharedPreferences.Editor ed = sp.edit();
+            if (call.getBoolean("be") != null) {
+                ed.putBoolean("be", Boolean.TRUE.equals(call.getBoolean("be")));
+            }
+            Integer orak = call.getInt("orak");
+            if (orak != null) {
+                ed.putInt("orak", Math.max(1, Math.min(12, orak)));
+            }
+            if (call.getBoolean("ertesites") != null) {
+                ed.putBoolean("ertesites", Boolean.TRUE.equals(call.getBoolean("ertesites")));
+            }
+            String hr = call.getString("hrPath");
+            if (hr != null && !hr.isEmpty()) {
+                ed.putString("hrPath", hr);
+            }
+            String fp = call.getString("feedsPath");
+            if (fp != null && !fp.isEmpty()) {
+                ed.putString("feedsPath", fp);
+            }
+            ed.commit();
+            long kov = GyujtoWorker.utemez(getContext(), Boolean.TRUE.equals(call.getBoolean("ujra", false)));
+            JSObject r = gyujtoAllapotObj();
+            r.put("kovetkezo", kov);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    @PluginMethod
+    public void gyujtoMost(PluginCall call) {
+        try {
+            if (GyujtoWorker.FUT.get()) {
+                call.reject("Már fut egy gyűjtés");
+                return;
+            }
+            GyujtoWorker.most(getContext());
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    @PluginMethod
+    public void gyujtoLeallit(PluginCall call) {
+        GyujtoWorker.leallit = true;
+        call.resolve();
+    }
+
+    private JSObject gyujtoAllapotObj() {
+        SharedPreferences sp = gyujtoPrefs();
+        JSObject r = new JSObject();
+        r.put("be", sp.getBoolean("be", false));
+        r.put("orak", sp.getInt("orak", 2));
+        r.put("ertesites", sp.getBoolean("ertesites", true));
+        r.put("fut", GyujtoWorker.FUT.get());
+        r.put("allapot", sp.getString("allapot", ""));
+        r.put("kezdet", sp.getLong("kezdet", 0));
+        r.put("kovetkezo", sp.getLong("kovetkezo", 0));
+        r.put("utolso", sp.getString("utolso", ""));
+        r.put("elozmeny", sp.getString("elozmeny", "[]"));
+        r.put("ertesitesEngedely", ertesitesEngedve());
+        r.put("akkuKivetel", akkuKivetelVan());
+        return r;
+    }
+
+    @PluginMethod
+    public void gyujtoAllapot(PluginCall call) {
+        try {
+            call.resolve(gyujtoAllapotObj());
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    private boolean ertesitesEngedve() {
+        try {
+            if (Build.VERSION.SDK_INT >= 33
+                    && ContextCompat.checkSelfPermission(getContext(), "android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                return false;
+            }
+            return NotificationManagerCompat.from(getContext()).areNotificationsEnabled();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Android 13+: az értesítési engedély kérése (a rendszer párbeszédablaka). */
+    @PluginMethod
+    public void ertesitesEngedely(PluginCall call) {
+        try {
+            boolean van = ertesitesEngedve();
+            if (!van && Build.VERSION.SDK_INT >= 33) {
+                ActivityCompat.requestPermissions(getActivity(), new String[] {"android.permission.POST_NOTIFICATIONS"}, 7702);
+            }
+            JSObject r = new JSObject();
+            r.put("granted", van);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    private boolean akkuKivetelVan() {
+        try {
+            PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Az akkumulátorkímélő alóli kivétel kérése (hogy a háttér-gyűjtés ne késsen / ne maradjon el). */
+    @PluginMethod
+    public void akkuKivetel(PluginCall call) {
+        try {
+            Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getContext().getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                getContext().startActivity(i);
+            } catch (ActivityNotFoundException e) {
+                Intent j = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                j.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(j);
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    /** Az app saját rendszer-beállításai (pl. Xiaomi: Automatikus indítás, Akkumulátor: Nincs korlátozás). */
+    @PluginMethod
+    public void appBeallitasok(PluginCall call) {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getContext().getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
         } catch (Exception e) {
             call.reject(msg(e));
         }

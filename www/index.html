@@ -294,14 +294,26 @@ select.txt-input{appearance:auto}
 
 /* ⚙️ beállítások fülei (v1.3) */
 #set-tabs{display:flex;gap:4px;padding:8px 10px;border-bottom:1px solid var(--border);flex-shrink:0;background:var(--bg2);overflow-x:auto}
-.st-tab{flex:1 0 50px;min-width:50px;background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.28));color:var(--txt2);border-radius:var(--r2);padding:7px 2px 6px;display:flex;flex-direction:column;align-items:center;gap:4px}
+.st-tab{flex:1 0 44px;min-width:44px;background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.28));color:var(--txt2);border-radius:var(--r2);padding:7px 2px 6px;display:flex;flex-direction:column;align-items:center;gap:4px}
 body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22))}
 .st-tab span{font-size:18px;line-height:1}
-.st-tab small{font-size:10.5px;line-height:1;white-space:nowrap}
+.st-tab small{font-size:10px;line-height:1;white-space:nowrap}
 .st-tab.on{background:var(--blue2);border-color:var(--blue);color:var(--blue)}
 .st-tab:active{opacity:.7}
 .set-page{display:flex;flex-direction:column;gap:10px}
 #settings-modal-overlay .modal{height:88vh;height:88dvh}          /* fülváltáskor ne ugráljon a magassága */
+/* 📡 Gyűjtés fül (v1.5) */
+#stat-gy{margin-left:auto;cursor:pointer}
+#stat-gy:empty{display:none}
+#gy-reszlet{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);overflow:hidden}
+#gy-reszlet:empty{display:none}
+.gy-row{display:grid;grid-template-columns:1fr auto;gap:0 8px;padding:6px 10px;border-bottom:1px solid var(--border);font-size:12.5px}
+.gy-row:last-child{border-bottom:none}
+.gy-row .gy-n{font-weight:600;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gy-row .gy-u{font-weight:700;color:var(--green);text-align:right}
+.gy-row .gy-t{grid-column:1 / span 2;color:var(--txt3);font-size:11px;overflow-wrap:anywhere}
+.gy-row.err .gy-u,.gy-err{color:var(--red)}
+.gy-row.err .gy-t{color:var(--red)}
 .set-page>.section:last-of-type{border-bottom:none}
 </style>
 </head>
@@ -351,6 +363,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
     <div class="stats-line">
       <span>Σ <b id="stat-total">–</b></span>
       <span>📍 <b id="stat-pos">–</b></span>
+      <span id="stat-gy" title="Hír-Radar gyűjtés – koppints a részletekért"></span>
     </div>
     <div id="stat-ai-line"></div>
   </div>
@@ -550,6 +563,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
     <!-- fülek (settings-tabs.js); a legutóbb nézett megmarad -->
     <div id="set-tabs">
       <button class="st-tab" data-tab="files"><span>📂</span><small>Fájlok</small></button>
+      <button class="st-tab" data-tab="gyujtes"><span>📡</span><small>Gyűjtés</small></button>
       <button class="st-tab" data-tab="ai"><span>🤖</span><small>AI</small></button>
       <button class="st-tab" data-tab="del"><span>🗑</span><small>Törlés</small></button>
       <button class="st-tab" data-tab="naplo"><span>📓</span><small>Napló</small></button>
@@ -592,6 +606,48 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <button class="big-btn" id="mhtml-list-btn" disabled>📄 Lista kiírása</button>
           <div class="box" id="mhtml-result" style="display:none"></div>
           <div class="info">A listába minden 💙, 📖 és 🛡 cikk kerül a hr.db-ből és a bm.db-ből (sor: azonosító|dátum|cím|webcím), a Cikkek mappába, mhtml_lista_….txt néven. A fájlnevekben az azonosító (…_idHR…_) alapján a telefon megtalálja őket.</div>
+        </div>
+      </div>
+      <div class="set-page" data-page="gyujtes">
+        <div class="section">
+          <h3>📡 Hír-Radar gyűjtés</h3>
+          <div class="box" id="gy-status">–</div>
+          <div class="check-row"><input type="checkbox" id="gy-be"><label for="gy-be">📡 Automatikus gyűjtés a háttérben (bezárt appnál is)</label></div>
+          <div class="field-label">Gyakoriság: ennyi óránként (alap: 2 – a páros órákban)</div>
+          <div class="stepper"><button data-gy="-1">−</button><input type="number" id="gy-orak" class="txt-input" min="1" max="12" step="1" inputmode="numeric"><button data-gy="1">+</button><button class="big-btn2" id="gy-orak-apply" style="margin:0;flex:1;width:auto;height:42px;font-size:14px;font-weight:600">✔ Alkalmaz</button></div>
+          <div class="check-row" style="border-bottom:none"><input type="checkbox" id="gy-ert"><label for="gy-ert">🔔 Értesítés minden kör után (hang nélkül)</label></div>
+          <button class="big-btn" id="gy-most">📡 Lekérés most</button>
+          <button class="big-btn danger" id="gy-stop" style="display:none">⏹ Leállítás</button>
+          <div class="info">A gyűjtés a forráslista minden oldalát lekéri (RSS, ha nincs: a weboldalból olvassa ki a cikkeket), és a hr.db-be menti az új cikkeket – a rovatot a cikk domainje adja, mint az asztali Hír-Radarban. Ami már megvan, vagy amit véglegesen töröltél, kimarad. Csak internetkapcsolat mellett indul; egy kör legfeljebb 8,5 perc.</div>
+        </div>
+
+        <div class="section">
+          <h3>📊 Legutóbbi kör</h3>
+          <div class="box" id="gy-utolso">–</div>
+          <div id="gy-reszlet"></div>
+        </div>
+
+        <div class="section">
+          <h3>🕘 Előzmények</h3>
+          <div class="box" id="gy-elozmeny" style="font-size:12px">–</div>
+        </div>
+
+        <div class="section">
+          <h3>📄 Forráslista (feeds.txt)</h3>
+          <div class="box" id="gy-feeds-info">–</div>
+          <button class="big-btn" id="gy-feeds-alap" style="display:none">📄 Alap forráslista létrehozása</button>
+          <div class="field-label">A forráslista útvonala</div>
+          <input type="text" id="gy-feeds-path" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
+          <button class="big-btn2" id="gy-feeds-save">💾 Útvonal mentése</button>
+          <div class="info">Soronként: <span class="mono">NÉV | webcím |</span> – például Solid Explorerrel szerkeszthető. Minden kör elején újra beolvassa; a # kezdetű sor megjegyzés.</div>
+        </div>
+
+        <div class="section">
+          <h3>🔋 Háttérfutás</h3>
+          <div class="box" id="gy-akku-info">–</div>
+          <button class="big-btn2" id="gy-akku">🔋 Akkumulátorkímélő alóli kivétel kérése</button>
+          <button class="big-btn2" id="gy-appbeall">⚙️ Az app rendszerbeállításai</button>
+          <div class="info">Xiaomin (HyperOS) a rendszer a háttérmunkát késleltetheti vagy kihagyhatja. Az app rendszerbeállításaiban kapcsold be az „Automatikus indítás”-t, és az Akkumulátornál válaszd a „Nincs korlátozás”-t.</div>
         </div>
       </div>
       <div class="set-page" data-page="ai">

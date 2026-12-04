@@ -1,4 +1,4 @@
-# Cikkek – v1.4
+# Cikkek – v1.5
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -13,6 +13,10 @@ A fejléc 📰 HR / 📚 BM gombjával lehet váltani köztük.
 | `src/naplo-ful.js` | a ⚙️ 📓 Napló fül felülete: összesítés, ✂️ szétválasztás, 🗜 tömörítés |
 | `src/csere.js` | 📦 csere a laptoppal: 📥 Telefonra csomag beolvasása, 📤 Laptopnak fájl |
 | `src/settings-tabs.js` | a ⚙️ Beállítások fülei |
+| `src/gyujto-ful.js` | a ⚙️ 📡 Gyűjtés fül: be/ki, gyakoriság, Lekérés most, eredmény, előzmények; a 📡 a statisztika-sorban |
+| `src/alap-feeds.js` | az alap forráslista (az asztali Hír-Radar feeds.txt-je) – ebből készül a feeds.txt, ha nincs |
+| `android-extra/Gyujto.java` | 📡 a gyűjtő magja (Androidtól független): feeds.txt, letöltés, RSS/Atom, weboldal-kiolvasás (jsoup), rovat, uid |
+| `android-extra/GyujtoWorker.java` | 📡 a háttérmunka (WorkManager): időzítés, a cikkek írása a hr.db-be, értesítés |
 | `src/merge.js` | 🔀 összevonás egy másik ugyanilyen fájllal |
 | `src/dupes.js` | 👯 duplikációk |
 | `src/schema.js` | a közös tábla-felépítés, URL-normalizálás, cikk-azonosító (uid) |
@@ -27,6 +31,7 @@ A fejléc 📰 HR / 📚 BM gombjával lehet váltani köztük.
 Norbi/Cikkek/
   hr.db, bm.db, (hb.db)      ← a DB Kezelő „🔄 Cikkek átalakítás” Telefon mappájából
   naplo.db                    ← a törölt cikkek naplója (v1.3; ha nincs, létrejön)
+  feeds.txt                   ← a gyűjtés forráslistája (v1.5; a 📡 fülön az alap lista létrehozható)
   MHTML/                      ← offline mentett cikkek (Vivaldi MHTML Mentő)
   Csere/                      ← 📥 telefonra_….db (Triage) és 📤 laptopnak_….db
   Csere/beolvasva/            ← a már beolvasott csomagok
@@ -59,12 +64,32 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 A legutóbb nézett fül megmarad; egy fül adatai akkor számolódnak, amikor megnyitod.
 
 - **📂 Fájlok:** engedély, útvonalak (hr, bm, hb, naplo), 💾 biztonsági mentés, 📄 MHTML-lista.
+- **📡 Gyűjtés:** automatikus gyűjtés be/ki, gyakoriság (óra, léptető), értesítés, Lekérés most / Leállítás,
+  a legutóbbi kör forrásonként, előzmények, a feeds.txt, háttérfutás (akkumulátorkímélő, rendszerbeállítások).
 - **🤖 AI:** bizonytalansági határ; 📖 és 🗑 javaslatok tömeges jóváhagyása %-tól %-ig, 👁 szúrópróbával.
   A jóváhagyott sorok: `decided_by = 'ai_ok'`.
 - **🗑 Törlés:** saját törlésre jelöltjeim végleges törlése · 👯 duplikációk · 🔧 védett+törölni javítás.
 - **📓 Napló:** összesítés · ✂️ szétválasztás · 🗜 tömörítés (VACUUM).
 - **🔄 Csere:** 📥 Telefonra csomag beolvasása · 📤 Laptopnak fájl · 🔀 összevonás.
 - **🎨 Kinézet:** dupla érintés elleni védelem · színek.
+
+## 📡 Hír-Radar gyűjtés (v1.5)
+
+Az asztali Hír-Radar lekérésének Java-átirata (`android-extra/Gyujto.java`), a háttérben fut (WorkManager),
+akkor is, ha az app be van zárva. Alap: 2 óránként, az első kör a következő páros órában; csak internettel indul;
+egy kör legfeljebb 8,5 perc. Egyszerre egy kör fut.
+
+- Forrásonként: GET (böngésző-fejléc, gzip, átirányítások, 15 mp időkorlát; időtúllépésnél nincs újrapróbálás,
+  kapcsolódási hibánál egy) → RSS/Atom tételek (cím, link – Atomnál a `rel="alternate"`, üres linknél a `guid` –,
+  megjelenés ideje) · ha nincs tétel: weboldal-kiolvasás (a `hr_parsing.py` szabályai, legfeljebb 50 link).
+- A rovat a link domainjéből (`resolve_source`: Hírkereső-átirányítás, Google Hírek „ - Forrás” cím-vég, a leghosszabb
+  egyező domain nyer). Gépi összevetés: 60 006 valódi cikken azonos a Python eredetivel.
+- Mentés a hr.db-be forrásonként egy tranzakcióban: `INSERT OR IGNORE` (uid) és nem a „látott” listáról;
+  mezők: uid, url, title, source, domain, add_date (a kör kezdete, „ÉÉÉÉ-HH-NN ÓÓ:PP”), pub_date (az RSS-ből, ha van),
+  origin = hr, updated_at. Forrásonként egy sor a `fetch_log` táblába (mint az asztali).
+- Az uid Java-ban is ugyanaz: 507 684 valódi webcímen ellenőrizve.
+- Az összesítés (forrásonként: talált / új / bájt / hiba) a beállításokban; az előzmények (40 kör) is.
+- Értesítés minden kör után (hang nélküli csatorna). Android 13+: az értesítési engedélyt a 📡 fül kéri.
 
 ## 📓 Napló (naplo.db, v1.3)
 
@@ -104,6 +129,7 @@ Minden eltávolított cikk (végleges törlés, AI-jóváhagyott törlés, 📚 
 
 1. Új repó: `cikkek-app`. Töltsd fel a mappa tartalmát (a `node_modules`, `android`, `www/app.js` nem kell).
 2. A `build-apk.yml`-t kézzel hozd létre a repóban: `.github/workflows/build-apk.yml`.
+   (v1.5: frissült – Gradle-gyorsítótár és háromszori újrapróbálás, ha a Maven-tároló „429 Too Many Requests”-et ad.)
 3. A build végén a Releases alatt: **Legfrissebb Cikkek APK** → `cikkek.apk`.
 
 AppId: `hu.norbi.cikkek` – külön app, a Hír-Radar Mobil és a BM Mobil mellett is fut.
@@ -115,6 +141,10 @@ viselkedéssel (a lekérdezések paraméterei szövegként kötődnek, az ATTACH
 Node 22+ kell: `npm run build`, majd `cd teszt && npm install && node run.mjs`.
 
 ## Verziók
+
+- **v1.5** – 📡 Hír-Radar gyűjtés a telefonon, a háttérben (Java + jsoup + WorkManager): 2 óránként, értesítéssel;
+  új ⚙️ 📡 Gyűjtés fül; 📡 a statisztika-sorban; a cikkek megjelenési ideje (pub_date) is mentődik;
+  a build újrapróbál, ha a Maven-tároló épp visszautasít.
 
 - **v1.4** – 📚 BM-be küldés 🏹 HB nézetben is (a hb.db 💙/📖 cikkei; a HB-s BM-állapot és kategória megmarad).
 

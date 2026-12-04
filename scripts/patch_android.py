@@ -1,6 +1,8 @@
 """A `npx cap add android` által létrehozott Android-projekt kiegészítése:
 - engedélyek (minden fájl kezelése) és megosztás-fogadás az AndroidManifest.xml-ben,
 - a saját natív plugin (SQLite több adatbázissal, linknyitás, megosztás) és a MainActivity bemásolása,
+- v1.5: a Hír-Radar gyűjtő (Gyujto, GyujtoWorker) – függőségek: jsoup (HTML/RSS), WorkManager (háttérmunka);
+  engedélyek: értesítés (Android 13+), akkumulátorkímélő alóli kivétel kérése,
 - állandó aláírókulcs (így az új verzió a régire ráfrissíthető).
 A GitHub Actions futtatja, a projekt gyökeréből: python3 scripts/patch_android.py
 """
@@ -24,6 +26,10 @@ perms = [
     "android.permission.MANAGE_EXTERNAL_STORAGE",
     "android.permission.READ_EXTERNAL_STORAGE",
     "android.permission.WRITE_EXTERNAL_STORAGE",
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.POST_NOTIFICATIONS",                    # v1.5: a gyűjtés értesítése
+    "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",  # v1.5: háttérfutás kérése
 ]
 add = "".join(f'    <uses-permission android:name="{p}" />\n' for p in perms if p not in text)
 if add:
@@ -80,10 +86,9 @@ print("FileProvider rendben.")
 # 2) fájlok a csomagnak megfelelő mappába
 pkg_dir = root / "app/src/main/java" / pathlib.Path(*app_id.split("."))
 pkg_dir.mkdir(parents=True, exist_ok=True)
-for name in ("CikkPlugin.java", "MainActivity.java"):
-    src = pathlib.Path("android-extra") / name
-    (pkg_dir / name).write_text(src.read_text(encoding="utf-8").replace("__PACKAGE__", app_id), encoding="utf-8")
-    print("Bemásolva:", pkg_dir / name)
+for src in sorted(pathlib.Path("android-extra").glob("*.java")):   # CikkPlugin, MainActivity, Gyujto, GyujtoWorker …
+    (pkg_dir / src.name).write_text(src.read_text(encoding="utf-8").replace("__PACKAGE__", app_id), encoding="utf-8")
+    print("Bemásolva:", pkg_dir / src.name)
 
 # 3) állandó aláírókulcs
 shutil.copyfile("android-extra/debug.keystore", root / "app/debug.keystore")
@@ -106,3 +111,17 @@ android {
 """
     gradle.write_text(g, encoding="utf-8")
 print("Aláírókulcs beállítva.")
+
+# 4) v1.5: a gyűjtő függőségei (jsoup: RSS/HTML-feldolgozás · WorkManager: háttérmunka)
+g = gradle.read_text(encoding="utf-8")
+if "org.jsoup:jsoup" not in g:
+    g += """
+
+// A Hír-Radar gyűjtő függőségei (a patch_android.py adta hozzá)
+dependencies {
+    implementation 'org.jsoup:jsoup:1.15.3'
+    implementation 'androidx.work:work-runtime:2.9.1'
+}
+"""
+    gradle.write_text(g, encoding="utf-8")
+print("Gyűjtő-függőségek rendben.")

@@ -7,6 +7,8 @@ import { createNaplo } from './naplo.js';
 import { createNaploTab } from './naplo-ful.js';
 import { createCsere } from './csere.js';
 import { createSettingsTabs } from './settings-tabs.js';
+import { createGyujtoTab } from './gyujto-ful.js';
+import { ALAP_FEEDS } from './alap-feeds.js';
 import { DATA_COLS, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
 import pkg from '../package.json';
 
@@ -25,6 +27,7 @@ const DEFAULT_PATHS = {
   bm: ROOT + '/bm.db',
   hb: ROOT + '/hb.db',
   naplo: ROOT + '/naplo.db',                  // v1.3: a törölt cikkek naplója (naplo.js)
+  feeds: ROOT + '/feeds.txt',                 // v1.5: a Hír-Radar gyűjtő forráslistája (gyujto-ful.js)
   mhtml: ROOT + '/MHTML',                     // az offline (MHTML) cikkek mappája – nem adatbázis
 };
 const DB_NAMES = { hr: '📰 HR', bm: '📚 BM', hb: '🏹 HB' };
@@ -523,6 +526,7 @@ function refreshTab(tab) {
   else if (tab === 'del') { refreshDeletableCount(); refreshFixCount(); }
   else if (tab === 'naplo') naploTab.refresh();
   else if (tab === 'csere') refreshCsere();
+  else if (tab === 'gyujtes') gyujtoTab.refresh();
 }
 // egy művelet után: a látható fül frissül (a többi a megnyitásakor)
 function refreshSettingsCounts() {
@@ -555,6 +559,7 @@ $('paths-save-btn').onclick = async () => {
     if (v && v !== DEFAULT_PATHS[w]) lsSet('ck_path_' + w, v); else lsDel('ck_path_' + w);
   }
   lsSet('ck_open_hb', $('open-hb').checked ? '1' : '0');
+  gyujtoTab.szinkron(false);                 // a háttér-gyűjtő is az új hr.db-be írjon
   if (await openAll(false)) closeModal('settings-modal-overlay');
 };
 $('autobackup').onchange = () => { lsSet('ck_autobackup', $('autobackup').checked ? '1' : '0'); };
@@ -1595,6 +1600,18 @@ const naploTab = createNaploTab({
 });
 const setTabs = createSettingsTabs({ $, lsGet, lsSet, onShow: refreshTab });
 
+// ── 📡 Hír-Radar gyűjtés (⚙️ 📡 Gyűjtés fül) – lásd gyujto-ful.js és android-extra/Gyujto*.java ──
+const gyujtoTab = createGyujtoTab({
+  $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet, lsDel, getPath, defaultFeedsPath: DEFAULT_PATHS.feeds, alapFeeds: ALAP_FEEDS,
+  isTabVisible: () => $('settings-modal-overlay').classList.contains('show') && setTabs.current() === 'gyujtes',
+  openTab: tab => { showSettings().then(() => setTabs.show(tab)); },
+  // új cikkek jöttek (a háttérben): a számok frissülnek; HR nézetben a lista is (a látott cikk marad)
+  onUjCikkek: () => {
+    scheduleStats(0);
+    if (act === 'hr' && DBS.hr.open && !modalStack.length) loadRecords(cur ? cur.id : undefined);
+  },
+});
+
 // ── indulás ─────────────────────────────────────────────────────────────────────
 (async () => {
   if (lsGet('ck_theme') === 'light') { document.body.classList.add('light'); $('theme-btn').textContent = '☀️'; }
@@ -1612,6 +1629,7 @@ const setTabs = createSettingsTabs({ $, lsGet, lsSet, onShow: refreshTab });
   const d = await NATIVE.getShared().catch(() => null);
   if (d && d.text) pendingShare = d;
   const ok = await openAll(true);
+  gyujtoTab.szinkron(false);                 // a háttér-gyűjtő beállításai és időzítése (ha be van kapcsolva)
   if (!ok) await showSettings();
   else if (pendingShare) { const sh = pendingShare; pendingShare = null; handleShared(sh); }
 })();
