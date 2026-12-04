@@ -181,8 +181,19 @@ public final class Gyujto {
                     }
                     v = letolt(f.url, mh, rnd);
                 }
+                long elozoBajt = 0;
+                if (!mh && (v.kod == 403 || v.kod == 429)) {
+                    // v1.6: a szerver elutasította (403) vagy túl sok kérés (429): még egyszer, teljes böngésző-fejlécekkel
+                    try {
+                        Thread.sleep(v.kod == 429 ? 5000 : 1500);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                    elozoBajt = v.bajt;
+                    v = letolt(f.url, true, rnd);
+                }
                 r.http = v.kod;
-                r.bajt = v.bajt;
+                r.bajt = v.bajt + elozoBajt;
                 if (v.kod == 200) {
                     String[] mod = new String[1];
                     cikkek = feldolgoz(v.test, v.charset, v.vegsoUrl, f.nev, lista, mod);

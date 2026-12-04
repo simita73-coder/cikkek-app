@@ -1,8 +1,8 @@
-# Cikkek – v1.5
+# Cikkek – v1.6
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
-A fejléc 📰 HR / 📚 BM gombjával lehet váltani köztük.
+A fejléc 2. sorában a 📰 HR ▾ gombbal (lenyíló menü) lehet választani köztük.
 
 ## A kód térképe (melyik fájlban mi van)
 
@@ -17,6 +17,10 @@ A fejléc 📰 HR / 📚 BM gombjával lehet váltani köztük.
 | `src/alap-feeds.js` | az alap forráslista (az asztali Hír-Radar feeds.txt-je) – ebből készül a feeds.txt, ha nincs |
 | `android-extra/Gyujto.java` | 📡 a gyűjtő magja (Androidtól független): feeds.txt, letöltés, RSS/Atom, weboldal-kiolvasás (jsoup), rovat, uid |
 | `android-extra/GyujtoWorker.java` | 📡 a háttérmunka (WorkManager): időzítés, a cikkek írása a hr.db-be, értesítés |
+| `src/tartalom-ful.js` | 📝 a ⚙️ Tartalom fül: AI/modell/kulcs/ár, ▶ ⏸ ⏹, 🧪 próba, keret, szálak, témák, költség, legutóbbiak; 📝 a statisztika-sorban |
+| `android-extra/Tartalom.java` | 📝 a tartalomírás magja (Androidtól független): cikk letöltése és szövege, AI-hívás (OpenAI / Gemini / Claude), JSON, címkék, sor |
+| `android-extra/TartalomSzolgaltatas.java` | 📝 a futtató: előtér-szolgáltatás állandó értesítéssel, munkás szálak, írás a hr.db / bm.db-be, napi keret, költség |
+| `www/tag_case_map.json` | a címke-szótár (a laptopos HunterBoté) – ha a Cikkek mappában is van ilyen, az az elsőbb |
 | `src/merge.js` | 🔀 összevonás egy másik ugyanilyen fájllal |
 | `src/dupes.js` | 👯 duplikációk |
 | `src/schema.js` | a közös tábla-felépítés, URL-normalizálás, cikk-azonosító (uid) |
@@ -32,6 +36,7 @@ Norbi/Cikkek/
   hr.db, bm.db, (hb.db)      ← a DB Kezelő „🔄 Cikkek átalakítás” Telefon mappájából
   naplo.db                    ← a törölt cikkek naplója (v1.3; ha nincs, létrejön)
   feeds.txt                   ← a gyűjtés forráslistája (v1.5; a 📡 fülön az alap lista létrehozható)
+  tag_case_map.json           ← (nem kötelező) frissebb címke-szótár a laptopról; ha nincs, az app beépítettje
   MHTML/                      ← offline mentett cikkek (Vivaldi MHTML Mentő)
   Csere/                      ← 📥 telefonra_….db (Triage) és 📤 laptopnak_….db
   Csere/beolvasva/            ← a már beolvasott csomagok
@@ -48,7 +53,10 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 - Módok: 🧠 Ellenőrzés · 🛡 védett · 💙 menteni · 📖 olvasni · 🗑 törölni · ✨ mind (új + 💙 + 📖)
 - Alsó sor: 🌐/📄 megnyitás (rövid: offline MHTML, hosszú: web) · 🛡 · 📖 · 💙 · 🗑 · ✔ AI javaslatának elfogadása
 - 💾 Indoklás: már eldöntött cikknél csak az indoklást menti
+- Fejléc (v1.6): 1. sor a feliratok (Cikkek, verzió, fájl, méret), 2. sor a gombok: 📰 HR ▾ (adatbázis-választó
+  lenyíló menü) · ▲/▼ gombsorok · 🌙/☀️ · 📚 – a sor jobb oldalán hely marad az új gomboknak
 - 📚 (fejléc): a hr.db – HB nézetben a hb.db – 💙/📖 cikkeinek átküldése a bm.db-be
+- Statisztika-sor: 📝 a futó tartalomírás kész cikkei · 📡 a legutóbbi gyűjtés (koppintásra a fülük nyílik)
 
 ## 🧠 Ellenőrzés
 
@@ -64,6 +72,7 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 A legutóbb nézett fül megmarad; egy fül adatai akkor számolódnak, amikor megnyitod.
 
 - **📂 Fájlok:** engedély, útvonalak (hr, bm, hb, naplo), 💾 biztonsági mentés, 📄 MHTML-lista.
+- **📝 Tartalom (v1.6):** AI-tartalomírás – lásd lent.
 - **📡 Gyűjtés:** automatikus gyűjtés be/ki, gyakoriság (óra, léptető), értesítés, Lekérés most / Leállítás,
   a legutóbbi kör forrásonként, előzmények, a feeds.txt, háttérfutás (akkumulátorkímélő, rendszerbeállítások).
 - **🤖 AI:** bizonytalansági határ; 📖 és 🗑 javaslatok tömeges jóváhagyása %-tól %-ig, 👁 szúrópróbával.
@@ -90,6 +99,29 @@ egy kör legfeljebb 8,5 perc. Egyszerre egy kör fut.
 - Az uid Java-ban is ugyanaz: 507 684 valódi webcímen ellenőrizve.
 - Az összesítés (forrásonként: talált / új / bájt / hiba) a beállításokban; az előzmények (40 kör) is.
 - Értesítés minden kör után (hang nélküli csatorna). Android 13+: az értesítési engedélyt a 📡 fül kéri.
+
+## 📝 AI-tartalomírás (v1.6)
+
+A laptopos HunterBot „Radar AI-feldolgozás” telefonos változata. Cikkenként: valódi cím, megjelenés napja,
+kategória („Fő - Al”), 3–8 címke, 3–5 mondatos összefoglaló – ugyanazzal a prompttal, mint a laptopon.
+
+- **Kézzel indul** (▶), előtér-szolgáltatásként fut állandó értesítéssel (⏸ / ⏹ az értesítésben is), zárolt
+  képernyővel is. Leáll: ha elfogynak a cikkek · eléri a napi keretet (alap 3000) · végleges AI-hiba (rossz kulcs,
+  elfogyott egyenleg, elfogyott napi ingyenes Gemini-keret, ismeretlen modell) · 10 átmeneti AI-hiba egymás után.
+- **Melyik cikkek:** hr.db – amelyiknek még nincs AI-állapota (`ai_status` üres); bm.db – amelyiknek nincs
+  összefoglalója (`note` üres) és nem hibás. A ↻ gomb a „HIBA” jelölésűeket visszateszi a sorba.
+- **Írás:** csak az üres mezőket tölti ki (category, note, pub_date, orig_title); a címkék (custom_tags) bővülnek,
+  a meglévők maradnak. `ai_status = 'OK'` vagy `'HIBA: …'`, `ai_date`.
+- **Sorrend:** 🎯 témák találatai → eldöntetlenek véletlen sorrendben → a már eldöntöttek; a gyűjtés közben hozott
+  új cikkek (félóránként átveszi) kerülnek sorra elsőként. A témák és a napi keret futás közben is módosíthatók.
+- **AI:** OpenAI / Gemini / Claude, választható modell (vagy egyéni név). A kulcs az app saját tárhelyén van
+  (nem a Cikkek mappában → a Mega nem tölti fel). Ingyenes: `gemini-3.5-flash-lite` (kártya nélküli projekt kulcsa;
+  a napi keret magyar idő szerint 9:00-kor nullázódik).
+- **Költség:** a szolgáltató tokenszámaiból × a beírt ár ($ / 1M token; modellenként megjegyzi). Ma / összesen / átlag.
+- **🧪 Próba:** egy cikk elkészítése mentés nélkül; „🔁 Ugyanez újra” másik modellel – összehasonlításhoz.
+- Eltérés a laptoptól: nincs Chrome – ha a sima letöltés nem ad elég szöveget, „HIBA: túl rövid…” (a laptopon is
+  csak ~5%-nál kellett a böngésző). A süti-/hozzájárulási oldalt (pl. Google Hírek) az AI-hívás előtt felismeri,
+  így arra nem megy pénz; a meta-refresh / JavaScript-átirányítást (pl. rd.hirkereso.hu) követi.
 
 ## 📓 Napló (naplo.db, v1.3)
 
@@ -130,6 +162,8 @@ Minden eltávolított cikk (végleges törlés, AI-jóváhagyott törlés, 📚 
 1. Új repó: `cikkek-app`. Töltsd fel a mappa tartalmát (a `node_modules`, `android`, `www/app.js` nem kell).
 2. A `build-apk.yml`-t kézzel hozd létre a repóban: `.github/workflows/build-apk.yml`.
    (v1.5: frissült – Gradle-gyorsítótár és háromszori újrapróbálás, ha a Maven-tároló „429 Too Many Requests”-et ad.)
+   v1.6: a `scripts/patch_android.py` a manifestbe teszi a tartalomírás előtér-szolgáltatását (`specialUse`),
+   az engedélyeket (FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE, WAKE_LOCK) és a sima http:// engedélyezését.
 3. A build végén a Releases alatt: **Legfrissebb Cikkek APK** → `cikkek.apk`.
 
 AppId: `hu.norbi.cikkek` – külön app, a Hír-Radar Mobil és a BM Mobil mellett is fut.
@@ -139,8 +173,15 @@ AppId: `hu.norbi.cikkek` – külön app, a Hír-Radar Mobil és a BM Mobil mell
 A felület jsdom-ban fut, a natív részt (CikkPlugin) egy node:sqlite-utánzat helyettesíti, Android-szerű
 viselkedéssel (a lekérdezések paraméterei szövegként kötődnek, az ATTACH nem hoz létre új fájlt).
 Node 22+ kell: `npm run build`, majd `cd teszt && npm install && node run.mjs`.
+A Java-rész (Tartalom, TartalomSzolgaltatas) a laptopon, Android nélkül is tesztelve: paritás a Python-eredetivel
+(dátum, cím, témák, címkék, JSON), hamis hálózattal az AI-hibák, és a szolgáltatás teljes futása (keret, szünet, leállítás).
 
 ## Verziók
+
+- **v1.6** – 📝 AI-tartalomírás a telefonon (a HunterBot Radar AI átirata): OpenAI / Gemini / Claude, napi keret,
+  szálak, témák, 🧪 próba, költségszámítás, előtér-szolgáltatás értesítéssel; új ⚙️ 📝 Tartalom fül; a fejléc két
+  sorba került, az adatbázis-választó lenyíló menü lett; gyűjtés: a sima http:// forrás (VEZESS) működik, a 403 / 429
+  válasz után még egyszer próbál teljes böngésző-fejlécekkel.
 
 - **v1.5** – 📡 Hír-Radar gyűjtés a telefonon, a háttérben (Java + jsoup + WorkManager): 2 óránként, értesítéssel;
   új ⚙️ 📡 Gyűjtés fül; 📡 a statisztika-sorban; a cikkek megjelenési ideje (pub_date) is mentődik;

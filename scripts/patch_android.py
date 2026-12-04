@@ -3,6 +3,8 @@
 - a saját natív plugin (SQLite több adatbázissal, linknyitás, megosztás) és a MainActivity bemásolása,
 - v1.5: a Hír-Radar gyűjtő (Gyujto, GyujtoWorker) – függőségek: jsoup (HTML/RSS), WorkManager (háttérmunka);
   engedélyek: értesítés (Android 13+), akkumulátorkímélő alóli kivétel kérése,
+- v1.6: a tartalomírás előtér-szolgáltatása (TartalomSzolgaltatas, „specialUse” típus) + ébrenléti zár;
+  sima http:// címek engedélyezése (pl. a VEZESS forrás – az Android alapból tiltja),
 - állandó aláírókulcs (így az új verzió a régire ráfrissíthető).
 A GitHub Actions futtatja, a projekt gyökeréből: python3 scripts/patch_android.py
 """
@@ -30,6 +32,9 @@ perms = [
     "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.POST_NOTIFICATIONS",                    # v1.5: a gyűjtés értesítése
     "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",  # v1.5: háttérfutás kérése
+    "android.permission.FOREGROUND_SERVICE",                    # v1.6: tartalomírás (előtér-szolgáltatás)
+    "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",        # v1.6: Android 14+: a szolgáltatás típusa
+    "android.permission.WAKE_LOCK",                             # v1.6: zárolt képernyővel is fusson
 ]
 add = "".join(f'    <uses-permission android:name="{p}" />\n' for p in perms if p not in text)
 if add:
@@ -67,6 +72,26 @@ if "androidx.core.content.FileProvider" not in text:
         sys.exit("A manifestben nincs </application>.")
     text = text.replace("</application>", provider + "    </application>", 1)
 
+# v1.6: sima http:// címek (pl. http://www.vezess.hu/rss/) – az Android 9+ alapból tiltja
+m = re.search(r"<application\b[^>]*>", text, re.S)
+if not m:
+    sys.exit("A manifestben nincs <application> elem.")
+if "usesCleartextTraffic" not in m.group(0):
+    text = text[:m.start()] + m.group(0).replace("<application", '<application android:usesCleartextTraffic="true"', 1) + text[m.end():]
+
+# v1.6: a tartalomírás előtér-szolgáltatása (Android 14+: a típusát meg kell adni)
+if "TartalomSzolgaltatas" not in text:
+    service = f"""        <service
+            android:name="{app_id}.TartalomSzolgaltatas"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Hírcikkek AI-összefoglalóinak készítése a felhasználó kérésére" />
+        </service>
+"""
+    text = text.replace("</application>", service + "    </application>", 1)
+
 manifest.write_text(text, encoding="utf-8")
 print("Manifest rendben.")
 
@@ -86,7 +111,7 @@ print("FileProvider rendben.")
 # 2) fájlok a csomagnak megfelelő mappába
 pkg_dir = root / "app/src/main/java" / pathlib.Path(*app_id.split("."))
 pkg_dir.mkdir(parents=True, exist_ok=True)
-for src in sorted(pathlib.Path("android-extra").glob("*.java")):   # CikkPlugin, MainActivity, Gyujto, GyujtoWorker …
+for src in sorted(pathlib.Path("android-extra").glob("*.java")):   # CikkPlugin, MainActivity, Gyujto, GyujtoWorker, Tartalom …
     (pkg_dir / src.name).write_text(src.read_text(encoding="utf-8").replace("__PACKAGE__", app_id), encoding="utf-8")
     print("Bemásolva:", pkg_dir / src.name)
 

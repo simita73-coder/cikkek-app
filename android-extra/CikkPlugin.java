@@ -1038,4 +1038,284 @@ public class CikkPlugin extends Plugin {
             call.reject(msg(e));
         }
     }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // v1.6: 📝 TARTALOMÍRÁS (a futtató: TartalomSzolgaltatas, a mag: Tartalom)
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /** A tartalomírás eseménye az appnak (allapot / vege) – csak ha az app épp fut. */
+    static void tartalomEsemeny(String tipus, JSObject adat) {
+        CikkPlugin p = peldany;
+        if (p == null) {
+            return;
+        }
+        try {
+            adat.put("tipus", tipus);
+            p.notifyListeners("tartalom", adat);
+        } catch (Exception ignored) {
+            // az app közben bezárult
+        }
+    }
+
+    private static final java.util.Set<String> AI_NEVEK = new java.util.HashSet<>(java.util.Arrays.asList("openai", "gemini", "claude"));
+
+    /**
+     * Beállítások mentése (mind opcionális): ai, modell, kulcs (+ kulcsAi: melyik AI-é; üres szöveg = törlés),
+     * napiKeret, szalak, szovegKorlat, temak, cel (hr|bm), hrPath, bmPath, arBe, arKi ($ / 1M token).
+     */
+    @PluginMethod
+    public void tartalomBeallit(PluginCall call) {
+        try {
+            SharedPreferences sp = TartalomSzolgaltatas.prefs(getContext());
+            SharedPreferences.Editor ed = sp.edit();
+            String ai = call.getString("ai");
+            if (ai != null && AI_NEVEK.contains(ai)) {
+                ed.putString("ai", ai);
+            }
+            String modell = call.getString("modell");
+            if (modell != null && !modell.trim().isEmpty()) {
+                ed.putString("modell", modell.trim());
+            }
+            String kulcs = call.getString("kulcs");
+            if (kulcs != null) {
+                String kai = call.getString("kulcsAi", ai != null ? ai : sp.getString("ai", "openai"));
+                if (kai != null && AI_NEVEK.contains(kai)) {
+                    if (kulcs.trim().isEmpty()) {
+                        ed.remove("kulcs_" + kai);
+                    } else {
+                        ed.putString("kulcs_" + kai, kulcs.trim());
+                    }
+                }
+            }
+            Integer nk = call.getInt("napiKeret");
+            if (nk != null) {
+                ed.putInt("napiKeret", Math.max(1, Math.min(100000, nk)));
+            }
+            Integer sz = call.getInt("szalak");
+            if (sz != null) {
+                ed.putInt("szalak", Math.max(1, Math.min(4, sz)));
+            }
+            Integer sk = call.getInt("szovegKorlat");
+            if (sk != null) {
+                ed.putInt("szovegKorlat", Math.max(1000, Math.min(50000, sk)));
+            }
+            String temak = call.getString("temak");
+            if (temak != null) {
+                ed.putString("temak", temak);
+            }
+            String cel = call.getString("cel");
+            if ("hr".equals(cel) || "bm".equals(cel)) {
+                ed.putString("cel", cel);
+            }
+            String hr = call.getString("hrPath");
+            if (hr != null && !hr.isEmpty()) {
+                ed.putString("hrPath", hr);
+            }
+            String bm = call.getString("bmPath");
+            if (bm != null && !bm.isEmpty()) {
+                ed.putString("bmPath", bm);
+            }
+            Double ab = call.getDouble("arBe");
+            if (ab != null && ab >= 0) {
+                ed.putFloat("arBe", ab.floatValue());
+            }
+            Double ak = call.getDouble("arKi");
+            if (ak != null && ak >= 0) {
+                ed.putFloat("arKi", ak.floatValue());
+            }
+            ed.commit();
+            call.resolve(TartalomSzolgaltatas.allapot(getContext()));
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    /** ▶ Indítás: előtér-szolgáltatásként fut (állandó értesítéssel), zárolt képernyővel is. */
+    @PluginMethod
+    public void tartalomIndit(PluginCall call) {
+        try {
+            if (TartalomSzolgaltatas.fut()) {
+                call.reject("Már fut a tartalomírás");
+                return;
+            }
+            SharedPreferences sp = TartalomSzolgaltatas.prefs(getContext());
+            Tartalom.Beallitas b = TartalomSzolgaltatas.beallitas(sp);
+            if (b.kulcs.isEmpty()) {
+                call.reject("Nincs megadva API-kulcs ehhez: " + b.ai);
+                return;
+            }
+            String cel = sp.getString("cel", "hr");
+            String path = TartalomSzolgaltatas.dbPath(sp, cel);
+            if (path.isEmpty() || !new File(path).isFile()) {
+                call.reject("Nincs meg az adatbázis: " + path);
+                return;
+            }
+            int keret = sp.getInt("napiKeret", 3000);
+            if (TartalomSzolgaltatas.Stat.napDb() >= keret) {
+                call.reject("A mai keret (" + keret + " cikk) már elfogyott – emeld meg, vagy holnap folytasd");
+                return;
+            }
+            Intent i = new Intent(getContext(), TartalomSzolgaltatas.class);
+            i.setAction(TartalomSzolgaltatas.M_INDIT);
+            ContextCompat.startForegroundService(getContext(), i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    @PluginMethod
+    public void tartalomSzunet(PluginCall call) {
+        TartalomSzolgaltatas.Motor m = TartalomSzolgaltatas.motor;
+        if (m != null && m.isAlive()) {
+            m.szunet(Boolean.TRUE.equals(call.getBoolean("be", true)));
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void tartalomLeallit(PluginCall call) {
+        TartalomSzolgaltatas.Motor m = TartalomSzolgaltatas.motor;
+        if (m != null && m.isAlive()) {
+            m.leallit("⏹ Leállítva");
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void tartalomAllapot(PluginCall call) {
+        try {
+            call.resolve(TartalomSzolgaltatas.allapot(getContext()));
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    /**
+     * 🧪 Próba: egy cikk feldolgozása a mentett beállításokkal, MENTÉS NÉLKÜL (a modellek összehasonlításához).
+     * url (opcionális; ha nincs: véletlen, még feldolgozatlan cikk a cél-adatbázisból), cim, forras.
+     * A felhasznált tokenek a költségbe beszámítanak.
+     */
+    @PluginMethod
+    public void tartalomProba(PluginCall call) {
+        final String urlBe = call.getString("url", "");
+        final String cimBe = call.getString("cim", "");
+        final String forrasBe = call.getString("forras", "");
+        final Context ctx = getContext();
+        new Thread(() -> {
+            JSObject r = new JSObject();
+            try {
+                SharedPreferences sp = TartalomSzolgaltatas.prefs(ctx);
+                Tartalom.Beallitas b = TartalomSzolgaltatas.beallitas(sp);
+                if (b.kulcs.isEmpty()) {
+                    call.reject("Nincs megadva API-kulcs ehhez: " + b.ai);
+                    return;
+                }
+                String cel = sp.getString("cel", "hr");
+                String path = TartalomSzolgaltatas.dbPath(sp, cel);
+                String url = urlBe;
+                String cim = cimBe;
+                String forras = forrasBe;
+                if (url == null || url.isEmpty()) {
+                    String[] x = probaCikk(path, cel);
+                    if (x == null) {
+                        call.reject("Nincs feldolgozandó cikk a " + ("bm".equals(cel) ? "bm.db" : "hr.db") + "-ben");
+                        return;
+                    }
+                    url = x[0];
+                    cim = x[1];
+                    forras = x[2];
+                }
+                r.put("url", url);
+                r.put("cim", cim);
+                r.put("forras", forras);
+                r.put("ai", b.ai);
+                r.put("modell", b.modell);
+                double arBe = sp.getFloat("arBe", 0f);
+                double arKi = sp.getFloat("arKi", 0f);
+                long t0 = System.currentTimeMillis();
+                Map<String, String> cmap = TartalomSzolgaltatas.cmapBetolt(ctx, path.isEmpty() ? "/" : path);
+                try {
+                    Tartalom.Eredmeny e = Tartalom.feldolgoz(b, new TartalomSzolgaltatas.AndroidHalozat(ctx), url, cim, forras, cmap, null);
+                    long mikro = Tartalom.koltsegMikro(e.tokenBe, e.tokenKi, arBe, arKi);
+                    TartalomSzolgaltatas.Stat.hozzaad(0, 0, e.tokenBe, e.tokenKi, mikro);
+                    r.put("ok", true);
+                    r.put("kategoria", e.kategoria);
+                    r.put("cimkek", e.cimkek);
+                    r.put("osszefoglalo", e.osszefoglalo);
+                    r.put("pubDatum", e.pubDatum);
+                    r.put("eredetiCim", e.eredetiCim);
+                    r.put("tokenBe", e.tokenBe);
+                    r.put("tokenKi", e.tokenKi);
+                    r.put("mikro", mikro);
+                    r.put("szovegHossz", e.szovegHossz);
+                    r.put("msLetoltes", e.msLetoltes);
+                    r.put("msAI", e.msAI);
+                } catch (Tartalom.VeglegesHiba e) {
+                    long mikro = Tartalom.koltsegMikro(e.tokenBe, e.tokenKi, arBe, arKi);
+                    TartalomSzolgaltatas.Stat.hozzaad(0, 0, e.tokenBe, e.tokenKi, mikro);
+                    r.put("ok", false);
+                    r.put("hiba", "HIBA: " + e.getMessage());
+                    r.put("tokenBe", e.tokenBe);
+                    r.put("tokenKi", e.tokenKi);
+                    r.put("mikro", mikro);
+                } catch (Tartalom.AIHiba e) {
+                    r.put("ok", false);
+                    r.put("hiba", (e instanceof Tartalom.LealloHiba ? "⛔ " : "⚠️ AI-hiba: ") + e.getMessage());
+                } catch (Tartalom.NincsNet e) {
+                    r.put("ok", false);
+                    r.put("hiba", "📡 Nincs internet: " + e.getMessage());
+                }
+                r.put("ms", System.currentTimeMillis() - t0);
+                TartalomSzolgaltatas.Stat.ment(sp);
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject(msg(e));
+            }
+        }, "tartalom-proba").start();
+    }
+
+    /** Véletlen, még feldolgozatlan (lehetőleg eldöntetlen) cikk: url, cím, forrás. */
+    private static String[] probaCikk(String path, String cel) {
+        if (path == null || path.isEmpty() || !new File(path).isFile()) {
+            return null;
+        }
+        SQLiteDatabase db = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+        try {
+            long min = 0;
+            long max = 0;
+            Cursor c = db.rawQuery("SELECT MIN(id), MAX(id) FROM bookmarks", null);
+            try {
+                if (c.moveToFirst()) {
+                    min = c.getLong(0);
+                    max = c.getLong(1);
+                }
+            } finally {
+                c.close();
+            }
+            long r = min + (long) (new Random().nextDouble() * Math.max(1, max - min + 1));
+            String felt = TartalomSzolgaltatas.feltetel(cel);
+            String[][] kerdesek = {
+                {"SELECT url, COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(source, '') FROM bookmarks WHERE id >= ? AND "
+                    + felt + " AND COALESCE(decision, '') = '' ORDER BY id LIMIT 1", String.valueOf(r)},
+                {"SELECT url, COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(source, '') FROM bookmarks WHERE id >= ? AND "
+                    + felt + " AND COALESCE(decision, '') = '' ORDER BY id LIMIT 1", String.valueOf(min)},
+                {"SELECT url, COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(source, '') FROM bookmarks WHERE id >= ? AND "
+                    + felt + " ORDER BY id LIMIT 1", String.valueOf(min)},
+            };
+            for (String[] k : kerdesek) {
+                Cursor q = db.rawQuery(k[0], new String[] {k[1]});
+                try {
+                    if (q.moveToFirst()) {
+                        return new String[] {q.getString(0), q.getString(1), q.getString(2)};
+                    }
+                } finally {
+                    q.close();
+                }
+            }
+            return null;
+        } finally {
+            db.close();
+        }
+    }
 }

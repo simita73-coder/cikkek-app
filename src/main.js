@@ -8,6 +8,7 @@ import { createNaploTab } from './naplo-ful.js';
 import { createCsere } from './csere.js';
 import { createSettingsTabs } from './settings-tabs.js';
 import { createGyujtoTab } from './gyujto-ful.js';
+import { createTartalomTab } from './tartalom-ful.js';
 import { ALAP_FEEDS } from './alap-feeds.js';
 import { DATA_COLS, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
 import pkg from '../package.json';
@@ -115,15 +116,21 @@ const naplo = createNaplo({ NATIVE, getPath, tsNow, dateStr, sqlStr });
 
 // opcionális tag_case_map.json (a BM címketisztító készíti): a Cikkek mappában vagy a megadott mappákban
 async function findCmap(extraDirs = []) {
+  const szotar = d => Object.fromEntries(Object.entries(d).map(([k, v]) => [String(k), String(v)]));
   for (const dir of [...extraDirs, rootDir()]) {
     try {
       const r = await NATIVE.readText({ path: dir + '/tag_case_map.json' });
       if (r && r.exists && r.text) {
         const d = JSON.parse(r.text);
-        if (d && typeof d === 'object' && !Array.isArray(d)) return { cmap: Object.fromEntries(Object.entries(d).map(([k, v]) => [String(k), String(v)])), path: dir + '/tag_case_map.json' };
+        if (d && typeof d === 'object' && !Array.isArray(d)) return { cmap: szotar(d), path: dir + '/tag_case_map.json' };
       }
     } catch { /* nincs vagy hibás: alapszabály */ }
   }
+  // v1.6: az appba épített szótár (a laptopos HunterBot tag_case_map.json-ja) – a tartalomírás is ezt használja
+  try {
+    const r = await fetch('tag_case_map.json');
+    if (r.ok) { const d = await r.json(); if (d && typeof d === 'object' && !Array.isArray(d)) return { cmap: szotar(d), path: '(beépített)' }; }
+  } catch { /* nincs */ }
   return { cmap: {}, path: null };
 }
 async function getCmap() {
@@ -254,9 +261,9 @@ async function openAll(quiet) {
 // ── HR / BM / HB kapcsoló ──────────────────────────────────────────────────────
 function paintDbSwitch() {
   const b = $('db-switch');
-  b.textContent = DB_NAMES[act];
+  b.textContent = DB_NAMES[act] + ' ▾';
   b.className = 'hb sw-' + act;
-  b.disabled = openDbs().length < 2;
+  b.disabled = openDbs().length < 1;
   // 📚 BM-be küldés: HR és HB nézetben (v1.4), ha a bm.db is nyitva van
   $('export-btn').style.display = (act === 'hr' || act === 'hb') && DBS[act].open && DBS.bm.open ? '' : 'none';
   const d = DBS[act];
@@ -270,12 +277,27 @@ async function setActive(which, keepMode) {
   if (!keepMode) viewMode = viewMode === 'ai' ? 'all' : viewMode;
   await setMode(viewMode);
 }
-$('db-switch').onclick = () => {
-  const open = openDbs();
-  if (open.length < 2) return;
-  const next = open[(open.indexOf(act) + 1) % open.length];
-  setActive(next, true).then(() => toast(`${DB_NAMES[next]} – ${DB_FILES[next]}`, 1500));
-};
+// v1.6: lenyíló menü (nem körbe vált): a megnyitott adatbázisok, a nem megnyitottak szürkén
+function closeDbMenu() { $('db-menu').classList.remove('show'); $('db-menu-bg').classList.remove('show'); }
+function openDbMenu() {
+  const m = $('db-menu');
+  m.innerHTML = Object.keys(DBS).map(k => {
+    const d = DBS[k];
+    const info = d.open ? `${DB_FILES[k]} · ${mbStr(d.size)}` : 'nincs megnyitva';
+    return `<button data-db="${k}"${d.open ? '' : ' disabled'} class="${k === act ? 'on' : ''}"><span class="dm-n">${DB_NAMES[k]}</span><span class="dm-i">${esc(info)}${k === act ? ' ✓' : ''}</span></button>`;
+  }).join('');
+  m.querySelectorAll('button[data-db]').forEach(btn => btn.addEventListener('click', () => {
+    const k = btn.dataset.db;
+    closeDbMenu();
+    if (k !== act) setActive(k, true).then(() => toast(`${DB_NAMES[k]} – ${DB_FILES[k]}`, 1500));
+  }));
+  const r = $('db-switch').getBoundingClientRect();
+  m.style.left = Math.max(8, r.left) + 'px';
+  m.style.top = (r.bottom + 6) + 'px';
+  m.classList.add('show'); $('db-menu-bg').classList.add('show');
+}
+$('db-switch').onclick = () => { if ($('db-menu').classList.contains('show')) closeDbMenu(); else openDbMenu(); };
+$('db-menu-bg').onclick = closeDbMenu;
 
 // ── automatikus mentés (naponta egyszer, a Mentes mappába; fájlonként a legutóbbi 2 marad) ──
 async function backupDb(which, force) {
@@ -314,6 +336,7 @@ document.querySelectorAll('.modal-overlay').forEach(o => o.addEventListener('cli
 
 let lastBack = 0;
 function handleBack() {
+  if ($('db-menu').classList.contains('show')) { closeDbMenu(); return; }
   if (modalStack.length) { closeModal(modalStack[modalStack.length - 1]); return; }
   const now = Date.now();
   if (now - lastBack < 2000) { try { CapApp.exitApp(); } catch { /* böngészőben nincs */ } return; }
@@ -527,6 +550,7 @@ function refreshTab(tab) {
   else if (tab === 'naplo') naploTab.refresh();
   else if (tab === 'csere') refreshCsere();
   else if (tab === 'gyujtes') gyujtoTab.refresh();
+  else if (tab === 'tartalom') tartalomTab.refresh();
 }
 // egy művelet után: a látható fül frissül (a többi a megnyitásakor)
 function refreshSettingsCounts() {
@@ -1612,6 +1636,16 @@ const gyujtoTab = createGyujtoTab({
   },
 });
 
+// ── 📝 Tartalomírás (⚙️ 📝 Tartalom fül) – lásd tartalom-ful.js és android-extra/Tartalom*.java ──
+const tartalomTab = createTartalomTab({
+  $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet, getPath, q, run,
+  isDbOpen: db => !!(DBS[db] && DBS[db].open), dbFile: db => DB_FILES[db] || db,
+  isTabVisible: () => $('settings-modal-overlay').classList.contains('show') && setTabs.current() === 'tartalom',
+  openTab: tab => { showSettings().then(() => setTabs.show(tab)); },
+  // a háttérben kész cikkek: a számok frissülnek (a látott cikk nem ugrik el)
+  onKesz: () => { scheduleStats(0); },
+});
+
 // ── indulás ─────────────────────────────────────────────────────────────────────
 (async () => {
   if (lsGet('ck_theme') === 'light') { document.body.classList.add('light'); $('theme-btn').textContent = '☀️'; }
@@ -1630,6 +1664,7 @@ const gyujtoTab = createGyujtoTab({
   if (d && d.text) pendingShare = d;
   const ok = await openAll(true);
   gyujtoTab.szinkron(false);                 // a háttér-gyűjtő beállításai és időzítése (ha be van kapcsolva)
+  tartalomTab.frissitAllapot();              // 📝 ha épp fut a tartalomírás, a statisztika-sorban látszik
   if (!ok) await showSettings();
   else if (pendingShare) { const sh = pendingShare; pendingShare = null; handleShared(sh); }
 })();
