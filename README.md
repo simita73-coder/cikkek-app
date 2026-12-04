@@ -1,4 +1,4 @@
-# Cikkek – v1.6
+# Cikkek – v1.6.1
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -177,6 +177,10 @@ A Java-rész (Tartalom, TartalomSzolgaltatas) a laptopon, Android nélkül is te
 (dátum, cím, témák, címkék, JSON), hamis hálózattal az AI-hibák, és a szolgáltatás teljes futása (keret, szünet, leállítás).
 
 ## Verziók
+
+- **v1.6.1** – javítás: a 🧪 Próba és a ▶ Indítás bezárta az appot. Ok: Androidon a regex nem fogadja el a
+  `UNICODE_CHARACTER_CLASS` jelzőt, így a Tartalom osztály be sem töltődött. A szóköz-osztály most kézzel felsorolt;
+  belső hiba esetén a futás leáll és kiírja az okát, de az app nem záródik be. A gépi teszt ezentúl ellenőrzi a jelzőket.
 
 - **v1.6** – 📝 AI-tartalomírás a telefonon (a HunterBot Radar AI átirata): OpenAI / Gemini / Claude, napi keret,
   szálak, témák, 🧪 próba, költségszámítás, előtér-szolgáltatás értesítéssel; új ⚙️ 📝 Tartalom fül; a fejléc két

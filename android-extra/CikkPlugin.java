@@ -1269,8 +1269,8 @@ public class CikkPlugin extends Plugin {
                 r.put("ms", System.currentTimeMillis() - t0);
                 TartalomSzolgaltatas.Stat.ment(sp);
                 call.resolve(r);
-            } catch (Exception e) {
-                call.reject(msg(e));
+            } catch (Throwable e) {                             // v1.6.1: belső hiba se zárja be az appot
+                call.reject("Belső hiba: " + TartalomSzolgaltatas.hibaSzoveg(e));
             }
         }, "tartalom-proba").start();
     }

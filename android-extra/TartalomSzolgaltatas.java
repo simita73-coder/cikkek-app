@@ -278,6 +278,24 @@ public class TartalomSzolgaltatas extends Service {
         return "…" + (k.length() > 4 ? k.substring(k.length() - 4) : "");
     }
 
+    /** Hibaüzenet a kiváltó okkal együtt (pl. ExceptionInInitializerError ← IllegalArgumentException). */
+    static String hibaSzoveg(Throwable e) {
+        StringBuilder sb = new StringBuilder();
+        for (Throwable t = e; t != null && sb.length() < 300; t = t.getCause()) {
+            if (sb.length() > 0) {
+                sb.append(" ← ");
+            }
+            sb.append(t.getClass().getSimpleName());
+            if (t.getMessage() != null) {
+                sb.append(": ").append(t.getMessage());
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return sb.length() > 300 ? sb.substring(0, 300) : sb.toString();
+    }
+
     static String dollar(long mikro) {
         double d = mikro / 1e6;
         return ("$" + String.format(Locale.ROOT, d >= 10 ? "%.2f" : "%.3f", d)).replace('.', ',');
@@ -614,10 +632,10 @@ public class TartalomSzolgaltatas extends Service {
                 }
                 allapot("Fut · " + n + " szál");
                 vezerel(n);
-            } catch (Exception e) {
+            } catch (Throwable e) {                             // v1.6.1: belső hiba se zárja be az appot
                 hibaval = true;
                 if (okVege.isEmpty() || okVege.startsWith("⏹")) {
-                    okVege = "❌ " + Gyujto.rovid(e);
+                    okVege = "❌ " + hibaSzoveg(e);
                 }
             } finally {
                 leall = true;
@@ -1071,6 +1089,8 @@ public class TartalomSzolgaltatas extends Service {
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                } catch (Throwable e) {                         // v1.6.1: belső hiba se zárja be az appot
+                    eredmenyek.add(new Eredm("leallo", 0, "", null, "Belső hiba: " + hibaSzoveg(e), 0, 0));
                 } finally {
                     most[n] = null;
                     eredmenyek.add(new Eredm("veg", 0, "", null, "", 0, 0));
@@ -1113,6 +1133,10 @@ public class TartalomSzolgaltatas extends Service {
                     eredmenyek.add(new Eredm("net", id, cim, null, e.getMessage(), 0, 0));
                 } catch (RuntimeException e) {
                     eredmenyek.add(new Eredm("vegleges", id, cim, null, "feldolgozási hiba: " + Gyujto.rovid(e), 0, 0));
+                } catch (Error e) {
+                    // v1.6.1: belső (programhiba): a cikk nem lesz hibás, a futás leáll és kiírja az okát
+                    sor.visszatesz(id);
+                    eredmenyek.add(new Eredm("leallo", id, cim, null, "Belső hiba: " + hibaSzoveg(e), 0, 0));
                 } finally {
                     most[n] = null;
                 }

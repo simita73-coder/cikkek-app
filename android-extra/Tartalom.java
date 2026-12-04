@@ -475,20 +475,28 @@ public final class Tartalom {
         }
     }
 
-    static final Pattern SUTI_1 = Pattern.compile("cookie|süti|sütik", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-    static final Pattern SUTI_2 = Pattern.compile("hozzájárul|elfogad", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-    static final Pattern SUTI_3 = Pattern.compile("adatvédelm|adatkezel", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    // Figyelem (v1.6.1): Androidon a Pattern NEM fogadja el a UNICODE_CHARACTER_CLASS jelzőt („Unsupported flags: 256”),
+    // ezért itt csak kisbetűsítés + egyszerű minták vannak, a szóköz-osztály pedig kézzel felsorolt (lásd SZOKOZ).
+    static final Pattern SUTI_1 = Pattern.compile("cookie|süti");
+    static final Pattern SUTI_2 = Pattern.compile("hozzájárul|elfogad");
+    static final Pattern SUTI_3 = Pattern.compile("adatvédelm|adatkezel");
 
     /** Rövid szöveg, amelyben süti + hozzájárulás + adatvédelem is szerepel: nagy eséllyel csak a süti-ablak. */
     static boolean sutiSzoveg(String s) {
-        return s.length() < 2500 && SUTI_1.matcher(s).find() && SUTI_2.matcher(s).find() && SUTI_3.matcher(s).find();
+        if (s.length() >= 2500) {
+            return false;
+        }
+        String k = s.toLowerCase(Locale.ROOT);
+        return SUTI_1.matcher(k).find() && SUTI_2.matcher(k).find() && SUTI_3.matcher(k).find();
     }
 
     // ── kis segédek (az asztali _date_from_url, _valid_date, _strip_title, fold átirata) ──
 
     static final Pattern URL_DATUM = Pattern.compile("/(20\\d{2})[-/](\\d{2})(?:[-/](\\d{2}))?(?!\\d)");
     static final Pattern ERV_DATUM = Pattern.compile("^(19|20)\\d{2}-\\d{2}-\\d{2}$");
-    static final Pattern WS = Pattern.compile("[\\s\\u00a0]+", Pattern.UNICODE_CHARACTER_CLASS);
+    /** A Unicode „White_Space” karakterei (+ a Python által is szóköznek vett \\x1c–\\x1f) – Androidon és a laptopon is ugyanígy. */
+    static final String SZOKOZ = "\\t\\n\\x0B\\f\\r \\x1c-\\x1f\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+    static final Pattern WS = Pattern.compile("[" + SZOKOZ + "]+");
 
     static String datumUrlbol(String url) {
         Matcher m = URL_DATUM.matcher(url == null ? "" : url);
@@ -531,7 +539,7 @@ public final class Tartalom {
         return s;
     }
 
-    static final Pattern FOLD_SEP = Pattern.compile("[\\s\\-_/.+%]+", Pattern.UNICODE_CHARACTER_CLASS);
+    static final Pattern FOLD_SEP = Pattern.compile("[" + SZOKOZ + "\\-_/.+%]+");
     static final Pattern KOMBINALO = Pattern.compile("\\p{M}+");
 
     /** Kisbetűs, ékezet nélküli alak (a témák keresése a címben és a webcímben). */
@@ -992,7 +1000,7 @@ public final class Tartalom {
         return isAcronymShape(tok) ? tok : low;
     }
 
-    static final Pattern WS_SIMA = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
+    static final Pattern WS_SIMA = Pattern.compile("[" + SZOKOZ + "]+");
 
     /** Lista/szöveg → „a, b, c” (kisbetűs, a betűszavak és a szótár szerinti alakok maradnak, ismétlés nélkül). */
     public static String normalizeTags(Object value, Map<String, String> cmap) {
