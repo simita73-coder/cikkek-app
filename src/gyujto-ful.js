@@ -112,7 +112,7 @@ export function createGyujtoTab(env) {
     const b = beall();
     const box = $('gy-status');
     if (nincsNativ()) { box.className = 'box no'; box.textContent = 'A háttér-gyűjtéshez az új (v1.5) APK kell.'; return; }
-    const kov = all && all.be && all.kovetkezo ? `következő kör: kb. <b>${esc(mikor(all.kovetkezo))}</b>` : '';
+    const kov = all && all.be && all.kovetkezo ? `következő kör: ${all.pontos ? '' : 'kb. '}<b>${esc(mikor(all.kovetkezo))}</b>${all.pontos ? ' ⏰' : ''}` : '';
     box.className = 'box' + (b.be ? ' ok' : '');
     box.innerHTML = (b.be ? `✔ Bekapcsolva · ${b.orak} óránként` : '⏸ Kikapcsolva – csak a „Lekérés most” gyűjt') +
       (kov ? '<br>' + kov : '') +
@@ -120,13 +120,16 @@ export function createGyujtoTab(env) {
       (b.ertesites && all && !all.ertesitesEngedely ? '<br>⚠️ Az értesítés nincs engedélyezve – kapcsold ki-be az „Értesítés” jelölőt.' : '');
   }
 
+  const INDOK = { kezi: 'kézi', potlas: 'pótlás', idozitett: 'időzített' };
+  const indokNev = (i) => INDOK[i] || 'időzített';
+
   function paintUtolso() {
     let o = null; try { o = JSON.parse((all && all.utolso) || 'null'); } catch { /* nincs */ }
     const box = $('gy-utolso'), list = $('gy-reszlet');
     if (!o) { box.textContent = 'Még nem volt gyűjtés.'; list.innerHTML = ''; return; }
     box.className = 'box' + (o.hiba ? ' no' : '');
     box.innerHTML = o.hiba ? `❌ ${esc(mikor(o.kezdet))}: ${esc(o.hiba)}`
-      : `${esc(mikor(o.kezdet))} · ${o.indok === 'kezi' ? 'kézi' : 'időzített'} · ${tartam(o.ms)}<br>` +
+      : `${esc(mikor(o.kezdet))} · ${indokNev(o.indok)} · ${tartam(o.ms)}<br>` +
         `<b>${fmt(o.uj)}</b> új cikk (talált: ${fmt(o.talalt)}) · ${o.forrasok} forrás` +
         (o.hibas ? ` · <span class="gy-err">${o.hibas} hibás</span>` : '') + ` · ${mb(o.bajt)}` +
         (o.idokorlat ? '<br>⚠️ Az időkorlát (8,5 perc) miatt lezárva – a maradék forrás a következő körben jön.' : o.leallitva ? '<br>⏹ Leállítva' : '');
@@ -138,7 +141,7 @@ export function createGyujtoTab(env) {
   function paintElozmeny() {
     let el = []; try { el = JSON.parse((all && all.elozmeny) || '[]'); } catch { /* nincs */ }
     $('gy-elozmeny').innerHTML = el.length ? el.slice(0, 15).map(o =>
-      `${esc(mikor(o.kezdet))} · ${o.hiba ? '❌ ' + esc(o.hiba) : `+${fmt(o.uj)} · ${o.forrasok} forrás${o.hibas ? ` · ${o.hibas}✘` : ''} · ${mb(o.bajt)} · ${tartam(o.ms)}`}${o.indok === 'kezi' ? ' · kézi' : ''}`).join('<br>')
+      `${esc(mikor(o.kezdet))} · ${o.hiba ? '❌ ' + esc(o.hiba) : `+${fmt(o.uj)} · ${o.forrasok} forrás${o.hibas ? ` · ${o.hibas}✘` : ''} · ${mb(o.bajt)} · ${tartam(o.ms)}`}${o.indok === 'kezi' || o.indok === 'potlas' ? ' · ' + indokNev(o.indok) : ''}`).join('<br>')
       : 'Még nincs.';
   }
 
@@ -163,7 +166,9 @@ export function createGyujtoTab(env) {
     if (!all) { box.textContent = '–'; return; }
     box.className = 'box' + (all.akkuKivetel ? ' ok' : '');
     box.innerHTML = (all.akkuKivetel ? '✔ Az akkumulátorkímélő nem korlátozza a Cikkeket.' : '⚠️ Az akkumulátorkímélő korlátozhatja a háttér-gyűjtést.') +
-      `<br>Értesítés: ${all.ertesitesEngedely ? '✔ engedélyezve' : '✘ nincs engedélyezve'}`;
+      `<br>Értesítés: ${all.ertesitesEngedely ? '✔ engedélyezve' : '✘ nincs engedélyezve'}` +
+      (all.pontosEngedely === undefined ? '' : `<br>⏰ Pontos időzítés: ${all.pontosEngedely ? '✔ engedélyezve' : '✘ nincs engedélyezve (a kör néhány percet csúszhat)'}`);
+    $('gy-pontos').style.display = all.pontosEngedely === false ? '' : 'none';
   }
 
   async function refresh() {
@@ -235,6 +240,13 @@ export function createGyujtoTab(env) {
     } catch (e) { toast('❌ ' + errText(e), 4000); }
   };
   $('gy-akku').onclick = async () => { try { await NATIVE.akkuKivetel(); } catch (e) { toast('⚠️ ' + errText(e), 3000); } };
+  $('gy-pontos').onclick = async () => {
+    try {
+      const r = await NATIVE.pontosRiasztasEngedely();
+      if (r && r.granted) toast('⏰ A pontos időzítés engedélyezve', 2500);
+      else toast('⏰ Kapcsold be a „Riasztások és emlékeztetők” engedélyt, majd lépj vissza', 4000);
+    } catch (e) { toast('⚠️ ' + errText(e), 3000); }
+  };
   $('gy-appbeall').onclick = async () => { try { await NATIVE.appBeallitasok(); } catch (e) { toast('⚠️ ' + errText(e), 3000); } };
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { frissitAllapot().then(() => { if (env.isTabVisible()) refresh(); }); } });
   const statEl = $('stat-gy');

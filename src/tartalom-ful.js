@@ -20,11 +20,11 @@ export const MODELLEK = {
     { m: 'gpt-5-nano', be: 0.05, ki: 0.40, n: '„gondolkodó”, olcsó' },
   ],
   gemini: [
-    { m: 'gemini-3.5-flash-lite', be: 0, ki: 0, n: 'ingyenes szinten 0 (napi korláttal) · fizetősen 0,30 / 2,50' },
+    { m: 'gemini-3.5-flash-lite', be: 0.30, ki: 2.50, n: 'gyors · fizetős projektnél 0,30 / 2,50 – ingyenes (kártya nélküli) kulcsnál írd át 0 / 0-ra' },
   ],
   claude: [
-    { m: 'claude-haiku-5-5', be: null, ki: null, n: 'az árat írd be az Anthropic árlistája szerint' },
-    { m: 'claude-sonnet-5-5', be: null, ki: null, n: 'drága – inkább csak próbára' },
+    { m: 'claude-haiku-5-5', be: 0.10, ki: 0.50, n: 'a legolcsóbb fizetős (becslés: 3000 cikk kb. 1–1,5 $)' },
+    { m: 'claude-sonnet-5-5', be: 2.00, ki: 10.00, n: 'drága – inkább csak próbára' },
   ],
 };
 export const AI_NEV = { openai: 'OpenAI (GPT)', gemini: 'Google Gemini', claude: 'Anthropic Claude' };
@@ -50,6 +50,21 @@ export const FELTETEL = {
   hr: "(ai_status = '' OR ai_status IS NULL) AND COALESCE(url, '') <> ''",
   bm: "TRIM(COALESCE(note, '')) = '' AND COALESCE(ai_status, '') NOT LIKE 'HIBA%' AND COALESCE(url, '') <> ''",
 };
+
+// v1.6.2: ❌ Hibák oka – a „HIBA: …” jelölésű cikkek csoportosítva (a natív motor hibaszövegei szerint),
+// csoportonként visszatehetők a sorba. A sorrend számít: az első illeszkedő csoport nyer.
+export const HIBA_CSOPORT = [
+  { k: 'nincs', ikon: '🔗', nev: 'A cikk már nem elérhető (404/410)', minta: ["HIBA: HTTP 404%", "HIBA: HTTP 410%"], tipp: 'újra általában fölösleges' },
+  { k: 'elutasit', ikon: '🚫', nev: 'A szerver elutasította (HTTP-hiba)', minta: ["HIBA: túl rövid tartalom%HTTP %"], tipp: 'később sikerülhet' },
+  { k: 'rovid', ikon: '📄', nev: 'Túl rövid (nem cikk, fizetős, blokkolt)', minta: ["HIBA: túl rövid tartalom%"] },
+  { k: 'suti', ikon: '🍪', nev: 'Süti-/hozzájárulási oldal', minta: ["HIBA: süti-%", "HIBA: hozzájárulási%"], tipp: 'böngésző nélkül nem olvasható' },
+  { k: 'nemcikk', ikon: '🤖', nev: 'Az AI szerint nem cikk', minta: ["HIBA: NEM CIKK%"], tipp: 'újra általában fölösleges' },
+  { k: 'ai', ikon: '⚠️', nev: 'AI-válaszhiba', minta: ["HIBA: érvénytelen AI-válasz%", "HIBA: üres összefoglaló%", "HIBA: az AI nem dolgozta fel%"], tipp: 'újra érdemes' },
+  { k: 'program', ikon: '⚙️', nev: 'Feldolgozási hiba', minta: ["HIBA: feldolgozási hiba%"] },
+];
+const sqlStr = (x) => "'" + String(x).replace(/'/g, "''") + "'";
+export const HIBA_CASE = 'CASE ' + HIBA_CSOPORT.map(c => `WHEN ${c.minta.map(m => `ai_status LIKE ${sqlStr(m)}`).join(' OR ')} THEN ${sqlStr(c.k)}`).join(' ') + " ELSE 'egyeb' END";
+const HIBA_EGYEB = { k: 'egyeb', ikon: '❓', nev: 'Egyéb hiba' };
 
 /**
  * env: { $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet, getPath, q, run, isDbOpen(db), dbFile(db),
@@ -121,14 +136,19 @@ export function createTartalomTab(env) {
     const keret = a.napiKeret || 3000;
     const ma = `ma: <b>${fmt(a.napDb || 0)}</b> / ${fmt(keret)} cikk · ${dollar(a.napMikro)}`;
     if (a.fut) {
+      // v1.6.2: fix méretű keret – minden sor egysoros (ami nem fér ki, „…”-tal vágva), az épp feldolgozott
+      // cikkeknek pedig szálanként 3 sornyi hely van előre lefoglalva, így a keret nem ugrál futás közben
       const fej = a.szunet ? '⏸ Szünet' : a.netVar ? '📡 Nincs internet – várakozik' : '▶ Fut';
-      box.className = 'box ok';
-      box.innerHTML = `${fej} · ${esc(a.futCel === 'bm' ? 'bm.db' : 'hr.db')} · ${esc(a.modell || '')}<br>` +
-        `Ez a futás: <b>${fmt(a.futKesz || 0)}</b> kész · ${fmt(a.futHibas || 0)} hibás · ${dollar(a.futMikro)} · ${esc(tartam(Date.now() - (a.kezdet || Date.now())))}` +
-        (a.marad >= 0 ? `<br>Hátra: ${fmt(a.marad)}${a.temabol ? ` (🎯 témából: ${fmt(a.temabol)})` : ''}` : '') +
-        `<br>${ma}` +
-        (a.allapot && !/^Fut/.test(a.allapot) ? `<br>${esc(a.allapot)}` : '') +
-        (a.most ? `<br><span class="tt-most">${esc(a.most).replace(/\n/g, '<br>')}</span>` : '');
+      const sor = (h) => `<div class="tt-sor">${h || '&nbsp;'}</div>`;
+      const most = typeof a.mostHelyek === 'string' ? a.mostHelyek.split('\n') : String(a.most || '').split('\n').filter(Boolean);
+      const helyek = Math.max(1, Math.min(4, a.futSzal || a.szalak || 2));
+      box.className = 'box ok tt-fix';
+      box.innerHTML = sor(`${fej} · ${esc(a.futCel === 'bm' ? 'bm.db' : 'hr.db')} · ${esc(a.modell || '')}`) +
+        sor(`Ez a futás: <b>${fmt(a.futKesz || 0)}</b> kész · ${fmt(a.futHibas || 0)} hibás · ${dollar(a.futMikro)} · ${esc(tartam(Date.now() - (a.kezdet || Date.now())))}`) +
+        sor(a.marad >= 0 ? `Hátra: ${fmt(a.marad)}${a.temabol ? ` (🎯 témából: ${fmt(a.temabol)})` : ''}` : 'Hátra: –') +
+        sor(ma) +
+        sor(a.allapot && !/^Fut/.test(a.allapot) ? esc(a.allapot) : '') +
+        Array.from({ length: helyek }, (_, i) => `<div class="tt-most tt-hely">${most[i] ? esc(most[i]) : ''}</div>`).join('');
     } else {
       let u = null; try { u = JSON.parse(a.utolso || 'null'); } catch { /* nincs */ }
       box.className = 'box' + (u && u.hiba ? ' no' : '');
@@ -218,8 +238,22 @@ export function createTartalomTab(env) {
         `Kész: ${fmt(szamlalo.ok)} · hibás: ${fmt(szamlalo.hibas)} · összes cikk: ${fmt(szamlalo.osszes)}` +
         (szamlalo.hatra && all && all.napiKeret ? `<br>A napi ${fmt(all.napiKeret)} cikkes kerettel kb. ${fmt(Math.ceil(szamlalo.hatra / all.napiKeret))} nap` : '');
       $('tt-hibas').disabled = !szamlalo.hibas;
-      $('tt-hibas').textContent = szamlalo.hibas ? `↻ A ${fmt(szamlalo.hibas)} hibás cikk vissza a sorba` : '↻ Nincs hibás cikk';
+      $('tt-hibas').textContent = szamlalo.hibas ? `↻ Az összes (${fmt(szamlalo.hibas)}) hibás cikk vissza a sorba` : '↻ Nincs hibás cikk';
+      await paintHibak(cel);
     } catch (e) { box.className = 'box no'; box.textContent = '❌ ' + errText(e); }
+  }
+
+  let hibaCsop = [];
+  async function paintHibak(cel) {
+    const el = $('tt-hibak');
+    if (!szamlalo || !szamlalo.hibas) { hibaCsop = []; el.innerHTML = ''; return; }
+    const sorok = await env.q(cel, `SELECT ${HIBA_CASE} AS k, COUNT(*) FROM bookmarks WHERE ai_status LIKE 'HIBA%' GROUP BY k`);
+    const db = Object.fromEntries((sorok || []).map(r => [r[0], +r[1] || 0]));
+    hibaCsop = [...HIBA_CSOPORT, HIBA_EGYEB].filter(c => db[c.k]).map(c => ({ ...c, db: db[c.k] }));
+    el.innerHTML = `<div class="tt-hk-fej">❌ Hibák oka</div>` + hibaCsop.map(c =>
+      `<div class="gy-row err tt-hk"><span class="gy-n">${c.ikon} ${esc(c.nev)}</span><span class="gy-u">${fmt(c.db)}</span>` +
+      `<button class="tt-hk-btn" data-hk="${c.k}" title="Vissza a sorba">↻</button>` +
+      (c.tipp ? `<span class="gy-t">${esc(c.tipp)}</span>` : '') + '</div>').join('');
   }
 
   async function refresh() {
@@ -371,6 +405,19 @@ export function createTartalomTab(env) {
       await paintCel();
     } catch (e) { toast('❌ ' + errText(e), 4000); }
   };
+
+  $('tt-hibak').addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('[data-hk]'); if (!btn) return;
+    const cel = (all && all.cel) || 'hr';
+    const c = hibaCsop.find(x => x.k === btn.dataset.hk);
+    if (!c || !env.isDbOpen(cel)) return;
+    if (!confirm(`${c.ikon} ${c.nev}: ${fmt(c.db)} cikk visszakerül a sorba (${env.dbFile(cel)}), és a következő futás újra megpróbálja őket.\n\nFolytatod?`)) return;
+    try {
+      const r = await env.run(cel, `UPDATE bookmarks SET ai_status = '', ai_date = '' WHERE ai_status LIKE 'HIBA%' AND (${HIBA_CASE}) = ${sqlStr(c.k)}`);
+      toast(`↻ ${fmt((r && r.changes) || c.db)} cikk vissza a sorba${all && all.fut ? ' – a következő indításkor kerülnek sorra' : ''}`, 3500);
+      await paintCel();
+    } catch (e) { toast('❌ ' + errText(e), 4000); }
+  });
 
   const statEl = $('stat-tt');
   if (statEl) statEl.addEventListener('click', () => env.openTab('tartalom'));

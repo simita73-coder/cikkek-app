@@ -958,12 +958,38 @@ public class CikkPlugin extends Plugin {
         r.put("elozmeny", sp.getString("elozmeny", "[]"));
         r.put("ertesitesEngedely", ertesitesEngedve());
         r.put("akkuKivetel", akkuKivetelVan());
+        r.put("pontosEngedely", GyujtoRiaszto.pontosEngedve(getContext()));   // v1.6.2
+        r.put("riasztasSzolt", sp.getLong("riasztasSzolt", 0));
+        r.put("pontos", sp.getBoolean("pontos", false));
         return r;
+    }
+
+    /** v1.6.2: a „Riasztások és emlékeztetők” (pontos riasztás) beállítási oldala, ha a rendszer nem adta meg. */
+    @PluginMethod
+    public void pontosRiasztasEngedely(PluginCall call) {
+        try {
+            if (Build.VERSION.SDK_INT >= 31 && !GyujtoRiaszto.pontosEngedve(getContext())) {
+                Intent i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getContext().getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(i);
+            }
+            JSObject r = new JSObject();
+            r.put("granted", GyujtoRiaszto.pontosEngedve(getContext()));
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
     }
 
     @PluginMethod
     public void gyujtoAllapot(PluginCall call) {
         try {
+            // v1.6.2: ha közben megadták a pontos riasztás engedélyét, az ébresztőt pontosra cseréljük
+            SharedPreferences sp = getContext().getSharedPreferences(GyujtoWorker.PREFS, Context.MODE_PRIVATE);
+            if (sp.getBoolean("be", false) && !sp.getBoolean("pontos", false) && GyujtoRiaszto.pontosEngedve(getContext())
+                    && !GyujtoWorker.FUT.get()) {
+                GyujtoWorker.utemez(getContext(), false);
+            }
             call.resolve(gyujtoAllapotObj());
         } catch (Exception e) {
             call.reject(msg(e));

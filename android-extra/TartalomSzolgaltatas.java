@@ -87,6 +87,10 @@ public class TartalomSzolgaltatas extends Service {
 
     static volatile Motor motor;
 
+    static final String TARTALOM_FEJLEC = "# Cikkek – AI-tartalomírás naplója (havonta új fájl)\n"
+            + "# ==== INDUL / VÉGE ==== sorok: a futások; közöttük soronként egy hibás cikk:\n"
+            + "# idő | ❌ HIBA (a cikk HIBA jelölést kapott) vagy ⚠️ AI-hiba (a cikk a sorban maradt) | ok | forrás | cím | webcím\n";
+
     @Override
     public IBinder onBind(Intent intent) {
         return null;
@@ -242,6 +246,8 @@ public class TartalomSzolgaltatas extends Service {
         r.put("netVar", fut && m.netVar);
         r.put("allapot", fut ? m.allapotSzoveg() : "");
         r.put("most", fut ? m.mostSzoveg() : "");
+        r.put("mostHelyek", fut ? m.mostHelyek() : "");
+        r.put("futSzal", fut ? m.most.length : 0);   // v1.6.2: ennyi sornyi helyet foglal le a fül (fix méretű keret)
         r.put("futKesz", fut ? m.futKesz : 0);
         r.put("futHibas", fut ? m.futHibas : 0);
         r.put("futMikro", fut ? m.futMikro : 0);
@@ -483,6 +489,8 @@ public class TartalomSzolgaltatas extends Service {
         final String uzenet;
         final long be;
         final long ki;
+        String url = "";
+        String forras = "";
 
         Eredm(String tipus, long id, String cim, Tartalom.Eredmeny e, String uzenet, long be, long ki) {
             this.tipus = tipus;
@@ -492,6 +500,12 @@ public class TartalomSzolgaltatas extends Service {
             this.uzenet = uzenet;
             this.be = be;
             this.ki = ki;
+        }
+
+        Eredm hol(String u, String f) {
+            url = u == null ? "" : u;
+            forras = f == null ? "" : f;
+            return this;
         }
     }
 
@@ -526,6 +540,12 @@ public class TartalomSzolgaltatas extends Service {
         String[] most = new String[0];
         final ArrayDeque<Map<String, Object>> naplo = new ArrayDeque<>();
         PowerManager.WakeLock zar;
+        java.io.File naploMappa;
+
+        /** v1.6.2: Naplok/tartalom_ÉÉÉÉ-HH.txt (a futás eleje és vége, a hibás cikkek). */
+        void fajlba(String... sorok) {
+            NaploFajl.ir(naploMappa, "tartalom", System.currentTimeMillis(), TARTALOM_FEJLEC, sorok);
+        }
 
         Motor(TartalomSzolgaltatas srv) {
             super("tartalom-motor");
@@ -556,6 +576,21 @@ public class TartalomSzolgaltatas extends Service {
 
         synchronized void allapot(String s) {
             allapot = s;
+        }
+
+        /** v1.6.2: szálanként egy sor, a helyét megtartva (üres sor = az a szál épp nem dolgozik) – így a fülön nem ugrálnak. */
+        String mostHelyek() {
+            StringBuilder sb = new StringBuilder();
+            String[] m = most;
+            for (int i = 0; i < m.length; i++) {
+                if (i > 0) {
+                    sb.append('\n');
+                }
+                if (m[i] != null) {
+                    sb.append(m[i].replace('\n', ' ').replace('\r', ' '));
+                }
+            }
+            return sb.toString();
         }
 
         String mostSzoveg() {
@@ -623,6 +658,10 @@ public class TartalomSzolgaltatas extends Service {
                     okVege = "✅ Nincs feldolgozandó cikk";
                     return;
                 }
+                naploMappa = NaploFajl.mappa(path);
+                fajlba("==== " + NaploFajl.ido(t0, "yyyy-MM-dd HH:mm:ss") + " · INDUL · " + celFajl() + " · " + b.ai + " / " + b.modell
+                        + " · " + Math.max(1, Math.min(4, sp.getInt("szalak", 2))) + " szál · napi keret " + NaploFajl.db(sp.getInt("napiKeret", 3000))
+                        + " (ma eddig " + NaploFajl.db(Stat.napDb()) + ") · sor: " + NaploFajl.db(sor.marad()) + " cikk ====");
                 int n = Math.max(1, Math.min(4, sp.getInt("szalak", 2)));
                 most = new String[n];
                 for (int i = 0; i < n; i++) {
@@ -855,6 +894,8 @@ public class TartalomSzolgaltatas extends Service {
                     futMikro += mikro;
                     Stat.hozzaad(1, 1, r.be, r.ki, mikro);
                     naploIr("❌", r.cim, r.uzenet);
+                    fajlba(NaploFajl.ido(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss") + " | ❌ HIBA | " + NaploFajl.mezo(r.uzenet)
+                            + " | " + NaploFajl.mezo(r.forras) + " | " + NaploFajl.mezo(r.cim) + " | " + r.url);
                     break;
                 }
                 case "ai":
@@ -864,6 +905,9 @@ public class TartalomSzolgaltatas extends Service {
                     }
                     aiSorozat++;
                     naploIr("⚠️", "AI-hiba (" + aiSorozat + ". egymás után)", r.uzenet);
+                    fajlba(NaploFajl.ido(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss") + " | ⚠️ AI-hiba (" + aiSorozat
+                            + ". egymás után, a cikk a sorban marad) | " + NaploFajl.mezo(r.uzenet)
+                            + " | " + NaploFajl.mezo(r.forras) + " | " + NaploFajl.mezo(r.cim) + " | " + r.url);
                     if (aiSorozat >= 10) {
                         hibaval = true;
                         leallit("⛔ 10 egymást követő AI-hiba – a futás leállt. Utolsó: " + r.uzenet);
@@ -873,6 +917,8 @@ public class TartalomSzolgaltatas extends Service {
                     folyamatban.decrementAndGet();
                     hibaval = true;
                     leallit("⛔ " + r.uzenet);
+                    fajlba(NaploFajl.ido(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss") + " | ⛔ LEÁLLÁS | " + NaploFajl.mezo(r.uzenet)
+                            + " | " + NaploFajl.mezo(r.forras) + " | " + NaploFajl.mezo(r.cim) + " | " + r.url);
                     break;
                 case "net":
                     folyamatban.decrementAndGet();
@@ -1032,6 +1078,9 @@ public class TartalomSzolgaltatas extends Service {
                 // hibás előzmény: újrakezdi
             }
             naploIr("🏁", okVege, futKesz + " kész · " + futHibas + " hibás · " + dollar(futMikro));
+            fajlba("==== " + NaploFajl.ido(veg, "yyyy-MM-dd HH:mm:ss") + " · VÉGE · " + celFajl() + " · " + NaploFajl.db(futKesz) + " kész · "
+                    + NaploFajl.db(futHibas) + " hibás · " + dollar(futMikro) + " · " + NaploFajl.db(futBe) + " / " + NaploFajl.db(futKi) + " token · "
+                    + tartam(veg - t0) + " · " + okVege + " ====", "");
             Stat.ment(sp);
             sp.edit().putBoolean("fut", false).putString("utolso", utolso)
                     .putString("elozmeny", Tartalom.Json.ir(el)).putString("naplo", naploJson()).apply();
@@ -1117,26 +1166,26 @@ public class TartalomSzolgaltatas extends Service {
                 most[n] = (forras.isEmpty() ? Gyujto.domain(url) : forras) + ": " + (cim.length() > 90 ? cim.substring(0, 90) + "…" : cim);
                 try {
                     Tartalom.Eredmeny e = Tartalom.feldolgoz(b, h, url, cim, forras, cmap, Motor.this::leallitva);
-                    eredmenyek.add(new Eredm("ok", id, cim, e, "", e.tokenBe, e.tokenKi));
+                    eredmenyek.add(new Eredm("ok", id, cim, e, "", e.tokenBe, e.tokenKi).hol(url, forras));
                 } catch (Tartalom.VeglegesHiba e) {
-                    eredmenyek.add(new Eredm("vegleges", id, cim, null, e.getMessage(), e.tokenBe, e.tokenKi));
+                    eredmenyek.add(new Eredm("vegleges", id, cim, null, e.getMessage(), e.tokenBe, e.tokenKi).hol(url, forras));
                 } catch (Tartalom.LealloHiba e) {
                     sor.visszatesz(id);
-                    eredmenyek.add(new Eredm("leallo", id, cim, null, e.getMessage(), 0, 0));
+                    eredmenyek.add(new Eredm("leallo", id, cim, null, e.getMessage(), 0, 0).hol(url, forras));
                 } catch (Tartalom.AIHiba e) {
                     sor.visszatesz(id);
-                    eredmenyek.add(new Eredm("ai", id, cim, null, e.getMessage(), 0, 0));
+                    eredmenyek.add(new Eredm("ai", id, cim, null, e.getMessage(), 0, 0).hol(url, forras));
                     Tartalom.alszik(Math.min(10000L * (aiSorozat + 1), 120000L), Motor.this::leallitva);
                 } catch (Tartalom.NincsNet e) {
                     sor.visszatesz(id);
                     netVar = true;
-                    eredmenyek.add(new Eredm("net", id, cim, null, e.getMessage(), 0, 0));
+                    eredmenyek.add(new Eredm("net", id, cim, null, e.getMessage(), 0, 0).hol(url, forras));
                 } catch (RuntimeException e) {
-                    eredmenyek.add(new Eredm("vegleges", id, cim, null, "feldolgozási hiba: " + Gyujto.rovid(e), 0, 0));
+                    eredmenyek.add(new Eredm("vegleges", id, cim, null, "feldolgozási hiba: " + Gyujto.rovid(e), 0, 0).hol(url, forras));
                 } catch (Error e) {
                     // v1.6.1: belső (programhiba): a cikk nem lesz hibás, a futás leáll és kiírja az okát
                     sor.visszatesz(id);
-                    eredmenyek.add(new Eredm("leallo", id, cim, null, "Belső hiba: " + hibaSzoveg(e), 0, 0));
+                    eredmenyek.add(new Eredm("leallo", id, cim, null, "Belső hiba: " + hibaSzoveg(e), 0, 0).hol(url, forras));
                 } finally {
                     most[n] = null;
                 }

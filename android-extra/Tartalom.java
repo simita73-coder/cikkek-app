@@ -660,14 +660,22 @@ public final class Tartalom {
             fej.put("x-api-key", b.kulcs);
             fej.put("anthropic-version", "2023-06-01");
             body.put("model", b.modell);
-            body.put("max_tokens", 900L);
+            // v1.6.2: a Claude 5.x (pl. Haiku 5.5) alapból „gondolkodik”, és ez is a max_tokens keretbe számít:
+            // a 900-as keret elfogyott a válasz előtt. Nagyobb keret + alacsony erőfeszítés + gondolkodás kikapcsolva
+            // (a régebbi modellek, amelyek ezt nem ismerik, egyszer visszalépnek a sima kérésre).
+            body.put("max_tokens", 4096L);
             body.put("messages", msgs);
+            if (!claudeExtraNelkul(b.modell)) {
+                claudeExtra(body);
+            }
         } else {
             throw new LealloHiba("Ismeretlen AI: " + b.ai);
         }
         String json = Json.ir(body);
         String utolso = "";
-        for (long varj : VARAKOZAS) {
+        boolean visszaleptunk = false;
+        for (int vi = 0; vi < VARAKOZAS.length; vi++) {
+            long varj = VARAKOZAS[vi];
             if (varj > 0) {
                 alszik(varj, m);
             }
@@ -690,6 +698,17 @@ public final class Tartalom {
             if (r.kod == 200) {
                 return ertelmez(b.ai, r.test);
             }
+            if ("claude".equals(b.ai) && r.kod == 400 && !visszaleptunk && body.containsKey("output_config")
+                    && claudeParamHiba(r.test)) {
+                // ez a modell nem ismeri az erőfeszítés / gondolkodás beállítást: sima kérés, azonnal újra
+                visszaleptunk = true;
+                claudeExtraNelkulJelol(b.modell);
+                body.remove("output_config");
+                body.remove("thinking");
+                json = Json.ir(body);
+                vi--;
+                continue;
+            }
             LealloHiba lh = leallo(b, r.kod, r.test);
             if (lh != null) {
                 throw lh;
@@ -701,6 +720,31 @@ public final class Tartalom {
             throw new AIHiba(utolso);
         }
         throw new AIHiba(utolso.isEmpty() ? "ismeretlen hiba" : utolso);
+    }
+
+    /** A Claude-modellek, amelyek nem fogadják el az output_config / thinking mezőt (futás közben tanulja meg). */
+    private static final Set<String> CLAUDE_EXTRA_NELKUL = new HashSet<>();
+
+    static synchronized boolean claudeExtraNelkul(String modell) {
+        return CLAUDE_EXTRA_NELKUL.contains(modell);
+    }
+
+    static synchronized void claudeExtraNelkulJelol(String modell) {
+        CLAUDE_EXTRA_NELKUL.add(modell);
+    }
+
+    static void claudeExtra(Map<String, Object> body) {
+        Map<String, Object> oc = new LinkedHashMap<>();
+        oc.put("effort", "low");                           // a lehető legkevesebb gondolkodás
+        body.put("output_config", oc);
+        Map<String, Object> th = new LinkedHashMap<>();
+        th.put("type", "disabled");                        // egyszerű kinyerési feladat: nem kell gondolkodnia
+        body.put("thinking", th);
+    }
+
+    static boolean claudeParamHiba(String test) {
+        String t = test == null ? "" : test.toLowerCase(Locale.ROOT);
+        return t.contains("output_config") || t.contains("effort") || t.contains("thinking");
     }
 
     static List<Object> listOf(Object o) {
@@ -826,6 +870,10 @@ public final class Tartalom {
             }
             StringBuilder sb = new StringBuilder();
             for (Object p : (List<?>) c) {
+                Object tipus = Json.ut(p, "type");
+                if (tipus != null && !"text".equals(tipus)) {
+                    continue;                                   // thinking / redacted_thinking blokk
+                }
                 Object t = Json.ut(p, "text");
                 if (t instanceof String) {
                     sb.append((String) t);

@@ -17,6 +17,7 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.work.Constraints;
 import androidx.work.Data;
+import androidx.work.ForegroundInfo;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.NetworkType;
@@ -59,7 +60,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class GyujtoWorker extends Worker {
 
     static final String PREFS = "cikkek_gyujto";
-    static final String MUNKA_IDOZITETT = "gyujtes_idozitett";
+    static final String MUNKA_IDOZITETT = "gyujtes_idozitett";     // v1.5–1.6.1 periodikus munka (csúszott) – lemondva
+    static final String MUNKA_ORSZEM = "gyujtes_orszem";           // v1.6.2: óránkénti őrszem (kimaradt kör pótlása)
+    static final long ORSZEM_TURES_MS = 20L * 60 * 1000;           // ennyi késés után pótol
     static final String MUNKA_MOST = "gyujtes_most";
     static final String CSATORNA = "gyujtes";
     static final int ERTESITES_ID = 7701;
@@ -83,8 +86,20 @@ public class GyujtoWorker extends Worker {
         if (indok == null) {
             indok = "idozitett";
         }
-        if ("idozitett".equals(indok) && !sp.getBoolean("be", false)) {
+        if (!"kezi".equals(indok) && !sp.getBoolean("be", false)) {
             return Result.success();
+        }
+        if ("orszem".equals(indok)) {
+            // v1.6.2: őrszem – ha az ébresztő valamiért nem szólt (a kör kimaradt), most pótolja; különben csak
+            // ellenőrzi, hogy a következő ébresztő be van-e állítva
+            long kov = sp.getLong("kovetkezo", 0);
+            long most = System.currentTimeMillis();
+            if (kov > 0 && most > kov + ORSZEM_TURES_MS && sp.getLong("kezdet", 0) < kov - 60_000L && !FUT.get()) {
+                indok = "potlas";
+            } else {
+                utemez(ctx, false);
+                return Result.success();
+            }
         }
         if (!FUT.compareAndSet(false, true)) {
             return Result.success();                       // már fut egy kör
@@ -180,10 +195,18 @@ public class GyujtoWorker extends Worker {
                 .putString("allapot", "")
                 .putString("utolso", s.toString())
                 .putString("elozmeny", uj.toString());
-        if (sp.getBoolean("be", false) && "idozitett".equals(indok)) {
-            ed.putLong("kovetkezo", System.currentTimeMillis() + sp.getInt("orak", 2) * 3600_000L);
-        }
         ed.apply();
+        if (sp.getBoolean("be", false) && !"kezi".equals(indok)) {
+            utemez(ctx, false);                            // v1.6.2: a következő kerek időpont (nem csúszik)
+        }
+        try {
+            // v1.6.2: Naplok/gyujtes_ÉÉÉÉ-HH.txt – a kör sora, új napon előbb az előző nap összesítője
+            String allapot = NaploFajl.gyujtesKor(NaploFajl.mappa(hrPath), sp.getString("naploAllapot", ""),
+                    o, indok, hiba, idokorlat[0]);
+            sp.edit().putString("naploAllapot", allapot).apply();
+        } catch (Exception ignored) {
+            // a napló nem állíthatja meg a gyűjtést
+        }
 
         if (sp.getBoolean("ertesites", true)) {
             ertesit(ctx, ertesitesCim(o, hiba), ertesitesSzoveg(o, hiba, idokorlat[0]));
@@ -374,29 +397,55 @@ public class GyujtoWorker extends Worker {
         return new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
     }
 
-    /** Az időzítés beállítása a mentett beállítások szerint. ujra = a beállítás változott (újraütemez). */
+    /**
+     * Az időzítés beállítása (v1.6.2): pontos Android-ébresztő a következő kerek időpontra (GyujtoRiaszto),
+     * plusz egy óránkénti őrszem, amely a kimaradt kört pótolja. A régi periodikus munkát lemondja.
+     * ujra: a beállítás változott (most már mindig az aktuális beállítás szerint állít; megmaradt a hívók miatt).
+     */
     static long utemez(Context ctx, boolean ujra) {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         WorkManager wm = WorkManager.getInstance(ctx);
+        wm.cancelUniqueWork(MUNKA_IDOZITETT);               // a régi (csúszó) periodikus munka
         if (!sp.getBoolean("be", false)) {
-            wm.cancelUniqueWork(MUNKA_IDOZITETT);
+            GyujtoRiaszto.torol(ctx);
+            wm.cancelUniqueWork(MUNKA_ORSZEM);
             sp.edit().remove("kovetkezo").apply();
             return 0;
         }
         int orak = Math.max(1, Math.min(12, sp.getInt("orak", 2)));
-        long most = System.currentTimeMillis();
-        long kov = kovetkezoIdopont(most, orak);
-        PeriodicWorkRequest req = new PeriodicWorkRequest.Builder(GyujtoWorker.class, orak, TimeUnit.HOURS)
-                .setInitialDelay(kov - most, TimeUnit.MILLISECONDS)
+        // 5 perc ráhagyás: ha az ébresztő egy hajszállal korábban szól, ne ugyanarra az időpontra állítson újra
+        long kov = kovetkezoIdopont(System.currentTimeMillis() + 5 * 60_000L, orak);
+        boolean pontos = GyujtoRiaszto.beallit(ctx, kov);
+        sp.edit().putLong("kovetkezo", kov).putBoolean("pontos", pontos).apply();
+        PeriodicWorkRequest orszem = new PeriodicWorkRequest.Builder(GyujtoWorker.class, 1, TimeUnit.HOURS)
                 .setConstraints(halozattal())
-                .setInputData(new Data.Builder().putString("indok", "idozitett").build())
+                .setInputData(new Data.Builder().putString("indok", "orszem").build())
                 .build();
-        wm.enqueueUniquePeriodicWork(MUNKA_IDOZITETT,
-                ujra ? ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE : ExistingPeriodicWorkPolicy.KEEP, req);
-        if (ujra || sp.getLong("kovetkezo", 0) < most) {
-            sp.edit().putLong("kovetkezo", kov).apply();
+        wm.enqueueUniquePeriodicWork(MUNKA_ORSZEM, ExistingPeriodicWorkPolicy.KEEP, orszem);
+        return kov;
+    }
+
+    /** Régebbi Androidon (12 alatt) a sürgős munka előtér-értesítést kér. */
+    @NonNull
+    @Override
+    public ForegroundInfo getForegroundInfo() {
+        Context ctx = getApplicationContext();
+        csatorna(ctx);
+        android.app.Notification n = new NotificationCompat.Builder(ctx, CSATORNA)
+                .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+                .setContentTitle("📡 Hír-gyűjtés…")
+                .setOngoing(true)
+                .build();
+        return new ForegroundInfo(ERTESITES_ID + 1, n);
+    }
+
+    static void csatorna(Context ctx) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+            NotificationChannel ch = new NotificationChannel(CSATORNA, "Hír-gyűjtés", NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription("A háttér-gyűjtés eredménye (hang nélkül)");
+            nm.createNotificationChannel(ch);
         }
-        return sp.getLong("kovetkezo", kov);
     }
 
     /** „Lekérés most”: egyszeri kör, amint van internet. */

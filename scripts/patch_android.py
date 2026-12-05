@@ -5,6 +5,8 @@
   engedélyek: értesítés (Android 13+), akkumulátorkímélő alóli kivétel kérése,
 - v1.6: a tartalomírás előtér-szolgáltatása (TartalomSzolgaltatas, „specialUse” típus) + ébrenléti zár;
   sima http:// címek engedélyezése (pl. a VEZESS forrás – az Android alapból tiltja),
+- v1.6.2: a gyűjtés pontos időzítése: ébresztő-fogadó (GyujtoRiaszto) + engedélyek: pontos riasztás,
+  indulás újraindítás után (az ébresztő visszaállításához),
 - állandó aláírókulcs (így az új verzió a régire ráfrissíthető).
 A GitHub Actions futtatja, a projekt gyökeréből: python3 scripts/patch_android.py
 """
@@ -35,8 +37,14 @@ perms = [
     "android.permission.FOREGROUND_SERVICE",                    # v1.6: tartalomírás (előtér-szolgáltatás)
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",        # v1.6: Android 14+: a szolgáltatás típusa
     "android.permission.WAKE_LOCK",                             # v1.6: zárolt képernyővel is fusson
+    "android.permission.RECEIVE_BOOT_COMPLETED",                # v1.6.2: újraindítás után az ébresztő vissza
+    "android.permission.USE_EXACT_ALARM",                       # v1.6.2: pontos gyűjtési időpont (Android 13+)
+    ("android.permission.SCHEDULE_EXACT_ALARM", 'android:maxSdkVersion="32" '),  # v1.6.2: ugyanez Android 12-n
 ]
-add = "".join(f'    <uses-permission android:name="{p}" />\n' for p in perms if p not in text)
+def _perm(p):
+    name, extra = (p, "") if isinstance(p, str) else p
+    return name, f'    <uses-permission android:name="{name}" {extra}/>\n'
+add = "".join(line for name, line in map(_perm, perms) if f'"{name}"' not in text)
 if add:
     if "<application" not in text:
         sys.exit("A manifestben nincs <application> elem.")
@@ -91,6 +99,22 @@ if "TartalomSzolgaltatas" not in text:
         </service>
 """
     text = text.replace("</application>", service + "    </application>", 1)
+
+# v1.6.2: a gyűjtés ébresztőjének fogadója (és újraindítás / app-frissítés / óraállítás után az újraütemezés)
+if "GyujtoRiaszto" not in text:
+    receiver = f"""        <receiver
+            android:name="{app_id}.GyujtoRiaszto"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+"""
+    text = text.replace("</application>", receiver + "    </application>", 1)
 
 manifest.write_text(text, encoding="utf-8")
 print("Manifest rendben.")

@@ -17,6 +17,8 @@ A fejléc 2. sorában a 📰 HR ▾ gombbal (lenyíló menü) lehet választani 
 | `src/alap-feeds.js` | az alap forráslista (az asztali Hír-Radar feeds.txt-je) – ebből készül a feeds.txt, ha nincs |
 | `android-extra/Gyujto.java` | 📡 a gyűjtő magja (Androidtól független): feeds.txt, letöltés, RSS/Atom, weboldal-kiolvasás (jsoup), rovat, uid |
 | `android-extra/GyujtoWorker.java` | 📡 a háttérmunka (WorkManager): időzítés, a cikkek írása a hr.db-be, értesítés |
+| `android-extra/GyujtoRiaszto.java` | ⏰ a gyűjtés pontos időzítése (Android-ébresztő) és újraütemezése újraindítás / frissítés / óraállítás után |
+| `android-extra/NaploFajl.java` | 📄 a naplófájlok (`Cikkek/Naplok/`): gyűjtés körönként + napi összesítő, tartalomírás hibái |
 | `src/tartalom-ful.js` | 📝 a ⚙️ Tartalom fül: AI/modell/kulcs/ár, ▶ ⏸ ⏹, 🧪 próba, keret, szálak, témák, költség, legutóbbiak; 📝 a statisztika-sorban |
 | `android-extra/Tartalom.java` | 📝 a tartalomírás magja (Androidtól független): cikk letöltése és szövege, AI-hívás (OpenAI / Gemini / Claude), JSON, címkék, sor |
 | `android-extra/TartalomSzolgaltatas.java` | 📝 a futtató: előtér-szolgáltatás állandó értesítéssel, munkás szálak, írás a hr.db / bm.db-be, napi keret, költség |
@@ -69,7 +71,8 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 
 ## Beállítások (fülek, v1.3)
 
-A legutóbb nézett fül megmarad; egy fül adatai akkor számolódnak, amikor megnyitod.
+A legutóbb nézett fül megmarad; egy fül adatai akkor számolódnak, amikor megnyitod. A fülek két sorban vannak,
+soronként 5 (v1.6.2) – a második sorban van hely újaknak (🧭 Triage).
 
 - **📂 Fájlok:** engedély, útvonalak (hr, bm, hb, naplo), 💾 biztonsági mentés, 📄 MHTML-lista.
 - **📝 Tartalom (v1.6):** AI-tartalomírás – lásd lent.
@@ -99,6 +102,13 @@ egy kör legfeljebb 8,5 perc. Egyszerre egy kör fut.
 - Az uid Java-ban is ugyanaz: 507 684 valódi webcímen ellenőrizve.
 - Az összesítés (forrásonként: talált / új / bájt / hiba) a beállításokban; az előzmények (40 kör) is.
 - Értesítés minden kör után (hang nélküli csatorna). Android 13+: az értesítési engedélyt a 📡 fül kéri.
+- **Pontos időzítés (v1.6.2):** a kör kerek időpontra indul (2 óránként: 0:00, 2:00, 4:00…) Android-ébresztővel
+  (pontos riasztás, mélyalvásban is), nem csúszik el. Óránként egy őrszem-munka ellenőrzi: ha egy kör 20 percnél
+  többet késik, „pótlás” körként elindítja. Újraindítás, app-frissítés és óraállítás után újraütemez. Ha a rendszer
+  nem adja meg a pontos riasztást, a 🔋 Háttérfutás részben ⏰ gombbal kérhető (addig néhány percet csúszhat).
+- **Naplófájl (v1.6.2):** `Cikkek/Naplok/gyujtes_ÉÉÉÉ-HH.txt` (havonta új fájl). Soronként egy kör: idő, időzített /
+  kézi / pótlás, időtartam, új cikk (talált), hibás források a hibával, letöltött MB, „ma eddig”. Éjfél után az első
+  kör elé a napi összesítő kerül: a nap összes új cikke és forrásonként (a legtöbbtől lefelé, a hibás forrásokkal).
 
 ## 📝 AI-tartalomírás (v1.6)
 
@@ -110,13 +120,18 @@ kategória („Fő - Al”), 3–8 címke, 3–5 mondatos összefoglaló – ugy
   elfogyott egyenleg, elfogyott napi ingyenes Gemini-keret, ismeretlen modell) · 10 átmeneti AI-hiba egymás után.
 - **Melyik cikkek:** hr.db – amelyiknek még nincs AI-állapota (`ai_status` üres); bm.db – amelyiknek nincs
   összefoglalója (`note` üres) és nem hibás. A ↻ gomb a „HIBA” jelölésűeket visszateszi a sorba.
+- **❌ Hibák oka (v1.6.2):** a hibás cikkek csoportonként (🔗 404/410 · 🚫 a szerver elutasította · 📄 túl rövid ·
+  🍪 süti-oldal · 🤖 az AI szerint nem cikk · ⚠️ AI-válaszhiba · ⚙️ feldolgozási hiba · ❓ egyéb), csoportonként ↻.
+- **Naplófájl (v1.6.2):** `Cikkek/Naplok/tartalom_ÉÉÉÉ-HH.txt`: indulás és vége (összesítővel), minden ❌ hiba
+  (ok, forrás, cím, webcím), az átmeneti ⚠️ AI-hibák és a ⛔ leállás oka.
 - **Írás:** csak az üres mezőket tölti ki (category, note, pub_date, orig_title); a címkék (custom_tags) bővülnek,
   a meglévők maradnak. `ai_status = 'OK'` vagy `'HIBA: …'`, `ai_date`.
 - **Sorrend:** 🎯 témák találatai → eldöntetlenek véletlen sorrendben → a már eldöntöttek; a gyűjtés közben hozott
   új cikkek (félóránként átveszi) kerülnek sorra elsőként. A témák és a napi keret futás közben is módosíthatók.
 - **AI:** OpenAI / Gemini / Claude, választható modell (vagy egyéni név). A kulcs az app saját tárhelyén van
-  (nem a Cikkek mappában → a Mega nem tölti fel). Ingyenes: `gemini-3.5-flash-lite` (kártya nélküli projekt kulcsa;
-  a napi keret magyar idő szerint 9:00-kor nullázódik).
+  (nem a Cikkek mappában → a Mega nem tölti fel). A `gemini-3.5-flash-lite` csak kártya nélküli
+  projekt kulcsával ingyenes (napi kerettel, magyar idő szerint 9:00-kor nullázódik); számlázásos projektnél fizetős,
+  ezért az alapár 0,30 / 2,50 $ – ingyenes kulcsnál írd át 0 / 0-ra.
 - **Költség:** a szolgáltató tokenszámaiból × a beírt ár ($ / 1M token; modellenként megjegyzi). Ma / összesen / átlag.
 - **🧪 Próba:** egy cikk elkészítése mentés nélkül; „🔁 Ugyanez újra” másik modellel – összehasonlításhoz.
 - Eltérés a laptoptól: nincs Chrome – ha a sima letöltés nem ad elég szöveget, „HIBA: túl rövid…” (a laptopon is
@@ -177,6 +192,13 @@ A Java-rész (Tartalom, TartalomSzolgaltatas) a laptopon, Android nélkül is te
 (dátum, cím, témák, címkék, JSON), hamis hálózattal az AI-hibák, és a szolgáltatás teljes futása (keret, szünet, leállítás).
 
 ## Verziók
+
+- **v1.6.2** – Claude Haiku 5.5 javítás (a gondolkodás elvitte a válasz helyét: most „effort: low”, gondolkodás ki,
+  4096 token; ha a modell nem fogadja, magától nélküle próbálja); helyes alapárak (Gemini Flash-Lite fizetős
+  projektnél 0,30 / 2,50, Claude Haiku 5.5 0,10 / 0,50, Sonnet 5.5 2 / 10); ❌ Hibák oka csoportonkénti ↻-val;
+  naplófájlok a `Cikkek/Naplok/` mappában (gyűjtés körönként + napi összesítő, tartalomírás hibái); a gyűjtés
+  pontos időzítése (kerek időpont, nem csúszik, őrszem pótlással); a beállítások fülei két sorban (5 + 3);
+  a futás kerete fix méretű (szálanként 3 sor előre lefoglalva); a napi keret ezresével állítható.
 
 - **v1.6.1** – javítás: a 🧪 Próba és a ▶ Indítás bezárta az appot. Ok: Androidon a regex nem fogadja el a
   `UNICODE_CHARACTER_CLASS` jelzőt, így a Tartalom osztály be sem töltődött. A szóköz-osztály most kézzel felsorolt;

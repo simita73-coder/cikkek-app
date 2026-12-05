@@ -305,11 +305,11 @@ body.ai-mode #stats-row{border-bottom-color:var(--green)}
 select.txt-input{appearance:auto}
 
 /* ⚙️ beállítások fülei (v1.3) */
-#set-tabs{display:flex;gap:3px;padding:8px 8px;border-bottom:1px solid var(--border);flex-shrink:0;background:var(--bg2);overflow-x:auto}
-.st-tab{flex:1 1 0;min-width:0;background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.28));color:var(--txt2);border-radius:var(--r2);padding:7px 2px 6px;display:flex;flex-direction:column;align-items:center;gap:4px}
+#set-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:8px 8px;border-bottom:1px solid var(--border);flex-shrink:0;background:var(--bg2)}   /* v1.6.2: két sor, soronként 5 */
+.st-tab{min-width:0;background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.28));color:var(--txt2);border-radius:var(--r2);padding:7px 2px 6px;display:flex;flex-direction:column;align-items:center;gap:4px}
 body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22))}
 .st-tab span{font-size:18px;line-height:1}
-.st-tab small{font-size:9.5px;line-height:1;white-space:nowrap;letter-spacing:-.2px}
+.st-tab small{font-size:11px;line-height:1;white-space:nowrap;letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .st-tab.on{background:var(--blue2);border-color:var(--blue);color:var(--blue)}
 .st-tab:active{opacity:.7}
 .set-page{display:flex;flex-direction:column;gap:10px}
@@ -337,10 +337,21 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 .seg button{flex:1;background:var(--bg3);border:1px solid var(--border2);color:var(--txt2);border-radius:var(--r2);padding:11px 6px;font-size:14px;font-weight:600}
 .seg button.on{background:var(--blue2);border-color:var(--blue);color:var(--blue)}
 .tt-most{color:var(--txt3);font-size:12px}
+/* v1.6.2: a futás kerete fix méretű: egysoros sorok + szálanként 3 sornyi (előre lefoglalt) hely a cikknek */
+.tt-fix .tt-sor{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tt-fix .tt-hely{line-height:1.4;height:4.2em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;word-break:break-word;margin-top:4px}
+.tt-fix .tt-hely+.tt-hely{border-top:1px dashed var(--border2);padding-top:3px;height:calc(4.2em + 4px);box-sizing:border-box}
 .tt-ido{color:var(--txt3);font-size:11px;text-align:right}
 .tt-pr{margin:6px 0 4px;padding-top:6px;border-top:1px solid var(--border2);line-height:1.5}
 #tt-naplo{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);overflow:hidden}
 #tt-naplo:empty{display:none}
+#tt-hibak{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);overflow:hidden}
+#tt-hibak:empty{display:none}
+.tt-hk-fej{padding:7px 10px;font-weight:700;font-size:13px;border-bottom:1px solid var(--border);background:var(--bg3)}
+.gy-row.tt-hk{grid-template-columns:1fr auto auto;align-items:center}
+.gy-row.tt-hk .gy-t{grid-column:1 / span 3;color:var(--txt3)}
+.tt-hk-btn{background:var(--bg3);border:1px solid var(--border2);color:var(--txt);border-radius:var(--r2);width:38px;height:32px;font-size:16px;padding:0}
+.tt-hk-btn:active{opacity:.6}
 .stepper .tt-ok{margin:0;flex:1;width:auto;height:42px;font-size:14px;font-weight:600}
 </style>
 </head>
@@ -680,6 +691,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <h3>🔋 Háttérfutás</h3>
           <div class="box" id="gy-akku-info">–</div>
           <button class="big-btn2" id="gy-akku">🔋 Akkumulátorkímélő alóli kivétel kérése</button>
+          <button class="big-btn2" id="gy-pontos" style="display:none">⏰ Pontos időzítés engedélyezése</button>
           <button class="big-btn2" id="gy-appbeall">⚙️ Az app rendszerbeállításai</button>
           <div class="info">Xiaomin (HyperOS) a rendszer a háttérmunkát késleltetheti vagy kihagyhatja. Az app rendszerbeállításaiban kapcsold be az „Automatikus indítás”-t, és az Akkumulátornál válaszd a „Nincs korlátozás”-t.</div>
         </div>
@@ -700,6 +712,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <h3>🗂 Melyik adatbázis</h3>
           <div class="seg"><button id="tt-cel-hr">📰 hr.db</button><button id="tt-cel-bm">📚 bm.db</button></div>
           <div class="box" id="tt-cel-info">–</div>
+          <div id="tt-hibak"></div>
           <button class="big-btn2" id="tt-hibas" disabled>↻ Hibás cikkek vissza a sorba</button>
           <div class="info">hr.db: amelyiknek még nincs AI-tartalma. bm.db: amelyiknek nincs összefoglalója. Sorrend: a 🎯 témák találatai, aztán az eldöntetlenek véletlenszerűen, a már eldöntöttek a végén; a gyűjtés közben hozott új cikkek kerülnek sorra elsőként. A ↻ gomb a(z) <span id="tt-hibas-db">hr.db</span> „HIBA” jelölésű cikkeit teszi vissza.</div>
         </div>
@@ -730,7 +743,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
         <div class="section">
           <h3>⚙️ Futás</h3>
           <div class="field-label">Napi keret (cikk) – ennyi után aznap leáll (alap: 3000)</div>
-          <div class="stepper"><button data-tt="keret:-100">−</button><input type="number" id="tt-keret" class="txt-input" min="1" max="100000" step="100" inputmode="numeric"><button data-tt="keret:100">+</button><button class="big-btn2 tt-ok" data-tt-ok="keret">✔ Alkalmaz</button></div>
+          <div class="stepper"><button data-tt="keret:-1000">−</button><input type="number" id="tt-keret" class="txt-input" min="1" max="100000" step="1000" inputmode="numeric"><button data-tt="keret:1000">+</button><button class="big-btn2 tt-ok" data-tt-ok="keret">✔ Alkalmaz</button></div>
           <div class="field-label">Párhuzamos szálak (1–4, alap: 2)</div>
           <div class="stepper"><button data-tt="szal:-1">−</button><input type="number" id="tt-szal" class="txt-input" min="1" max="4" step="1" inputmode="numeric"><button data-tt="szal:1">+</button><button class="big-btn2 tt-ok" data-tt-ok="szal">✔ Alkalmaz</button></div>
           <div class="field-label">Szövegkorlát: ennyi karakter megy a cikkből az AI-nak (alap: 8000)</div>
@@ -739,7 +752,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <textarea id="tt-temak" class="txt-input" rows="2" placeholder="pl. tudomány, űrkutatás, mesterséges intelligencia"></textarea>
           <button class="big-btn2" id="tt-temak-apply">✔ Témák alkalmazása</button>
           <div class="info" id="tt-futas-info" style="display:none">Futás közben a napi keret, a szövegkorlát és a témák azonnal számítanak; a szálak száma a következő indítástól.</div>
-          <div class="info">A napi keret pénzkímélés: a 3000 cikk kb. 4 $ a gpt-4.1-minivel (cikkenként kb. 2000 bemenő és 300 kimenő token). A rövidebb szövegkorlát olcsóbb, de kevesebbet lát a cikkből.</div>
+          <div class="info">A napi keret pénzkímélés: 3000 cikk kb. 4 $ a gpt-4.1-minivel (mért érték), kb. 1–1,5 $ a Claude Haiku 5.5-tel (becslés). A rövidebb szövegkorlát olcsóbb, de kevesebbet lát a cikkből.</div>
         </div>
 
         <div class="section">
