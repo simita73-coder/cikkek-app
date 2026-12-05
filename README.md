@@ -1,4 +1,4 @@
-# Cikkek – v1.6.1
+# Cikkek – v1.8
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -11,7 +11,8 @@ A fejléc 2. sorában a 📰 HR ▾ gombbal (lenyíló menü) lehet választani 
 | `src/main.js` | a fő rész: megnyitás, lista, kártya, gombok, szűrők (📁 ❓ 🧠), keresés, címkék, AI-jóváhagyás, 📚 BM-be küldés, megosztás, MHTML, mentés – fejléces szakaszokra (`// ── … ──`) bontva |
 | `src/naplo.js` | 📓 a napló (naplo.db): eltávolítás a naplón át, a régi `kimeno` átköltöztetése, szétválasztás, a 📤 csomag naplórésze |
 | `src/naplo-ful.js` | a ⚙️ 📓 Napló fül felülete: összesítés, ✂️ szétválasztás, 🗜 tömörítés |
-| `src/csere.js` | 📦 csere a laptoppal: 📥 Telefonra csomag beolvasása, 📤 Laptopnak fájl |
+| `src/csere.js` | (v1.8 óta rejtve) a régi 📥 / 📤 csere a laptoppal – a Triage most a telefonon fut |
+| `src/triage-ful.js` | 🧭 a ⚙️ Triage fül: profil, AI-javaslatok, ❓ kérdések, 🧩 saját szabályok (szerkesztő), 📌 példa, 🗒 megjegyzések, 📈 pontosság |
 | `src/settings-tabs.js` | a ⚙️ Beállítások fülei |
 | `src/gyujto-ful.js` | a ⚙️ 📡 Gyűjtés fül: be/ki, gyakoriság, Lekérés most, eredmény, előzmények; a 📡 a statisztika-sorban |
 | `src/alap-feeds.js` | az alap forráslista (az asztali Hír-Radar feeds.txt-je) – ebből készül a feeds.txt, ha nincs |
@@ -23,6 +24,8 @@ A fejléc 2. sorában a 📰 HR ▾ gombbal (lenyíló menü) lehet választani 
 | `android-extra/Tartalom.java` | 📝 a tartalomírás magja (Androidtól független): cikk letöltése és szövege, AI-hívás (OpenAI / Gemini / Claude), JSON, címkék, sor |
 | `android-extra/TartalomSzolgaltatas.java` | 📝 a futtató: előtér-szolgáltatás állandó értesítéssel, munkás szálak, írás a hr.db / bm.db / hb.db-be, napi keret, költség; kötegelt módban az előkészítés és a küldés |
 | `android-extra/Koteg.java` | 📦 a kötegelt mód magja (Androidtól független): kérések gyűjtése fájlba, küldés, állapot, eredmények, lemondás (Claude Message Batches API) |
+| `android-extra/Triage.java` | 🧭 a Triage magja (Androidtól független): AI-hívás rendszer-utasítással, 🧩 szabályfájl, hasonló döntések keresője, profil-kérések, besorolás, közös döntés, kérdés, új eset |
+| `android-extra/TriageSzolgaltatas.java` | 🧭 a futtató: előtér-szolgáltatás értesítéssel; 📊 profil, 🤖 javaslat (3 AI párhuzamosan), 🗒 megjegyzés; írás a hr / hb / bm / naplo fájlba |
 | `android-extra/KotegWorker.java` | 📦 negyedóránként ellenőrzi a kötegeket (bezárt appnál is), és beírja a kész eredményt |
 | `www/tag_case_map.json` | a címke-szótár (a laptopos HunterBoté) – ha a Cikkek mappában is van ilyen, az az elsőbb |
 | `src/merge.js` | 🔀 összevonás egy másik ugyanilyen fájllal |
@@ -44,6 +47,7 @@ Norbi/Cikkek/
   MHTML/                      ← offline mentett cikkek (Vivaldi MHTML Mentő)
   Csere/                      ← 📥 telefonra_….db (Triage) és 📤 laptopnak_….db
   Csere/beolvasva/            ← a már beolvasott csomagok
+  Triage/                     ← 🧭 profil_openai.txt, profil_claude.txt, profil_gemini.txt, szabalyaim.txt (v1.8)
   Mentes/                     ← napi automatikus mentés: hr, bm, naplo (fájlonként a legutóbbi 2)
 ```
 A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
@@ -84,7 +88,8 @@ soronként 5 (v1.6.2) – a második sorban van hely újaknak (🧭 Triage).
   A jóváhagyott sorok: `decided_by = 'ai_ok'`.
 - **🗑 Törlés:** saját törlésre jelöltjeim végleges törlése · 👯 duplikációk · 🔧 védett+törölni javítás.
 - **📓 Napló:** összesítés · ✂️ szétválasztás · 🗜 tömörítés (VACUUM).
-- **🔄 Csere:** 📥 Telefonra csomag beolvasása · 📤 Laptopnak fájl · 🔀 összevonás.
+- **🔀 Összevon:** összevonás egy másik ugyanilyen fájllal (v1.8: a 📥 / 📤 csere kivéve).
+- **🧭 Triage (v1.8):** lásd lent.
 - **🎨 Kinézet:** dupla érintés elleni védelem · színek.
 
 ## 📡 Hír-Radar gyűjtés (v1.5)
@@ -164,6 +169,34 @@ alatt) kész. A sok régi cikkhez (pl. a HunterBot origós archívuma a hb.db-be
 - **Naplófájl:** `Naplok/tartalom_ÉÉÉÉ-HH.txt`: „INDUL (📦 KÖTEGELT)”, „📦 KÖTEG ELKÜLDVE”, „📦 KÖTEG KÉSZ” és a
   köteg hibás cikkei.
 
+## 🧭 Triage a telefonon (v1.8)
+
+A laptopos Triage 2.1 átirata: három AI (GPT, Claude, Gemini) mondja meg a te döntéseid alapján, mi kell és mi nem.
+A kulcsok a 📝 Tartalom fülről jönnek; mindhárom AI külön kapcsolható, és mindegyiknek külön modellje van a
+profilhoz (erősebb) és a besoroláshoz (olcsóbb).
+
+- **📊 Profil:** a kiválasztott fájlok (☑ hr, hb, bm, napló) döntéseiből AI-nként egy profil
+  (`Cikkek/Triage/profil_<ai>.txt`). Jelölők: ☑ indoklással, ☑ indoklás nélkül, ☐ az AI-é, amit jóváhagytam.
+  Adagonként (alap 3000 döntés) kér részprofilt, az indoklásosakat minden adagba szétosztja, a végén összefésüli.
+  500 új döntés után a fül jelzi, hogy érdemes újat készíteni.
+- **🤖 AI-javaslatok:** cél (☑ hr, ☑ hb, ☐ bm); ☑ csak tartalommal bíró cikkek; ☑ véletlenszerű X cikk (alap 1000,
+  ±500; kikapcsolva a legújabbak); ☐ a már eldöntöttek is (a 📈 pontossághoz). Hasonló döntések: 8. Egy cikket a három
+  AI párhuzamosan sorol be; a rossz kulcsú / elfogyott egyenlegű AI kiesik, a többi folytatja. Az eredmény ugyanoda
+  kerül, ahová a laptopos Triage írta (`ai_decision`, `ai_score`, `ai_reason`, `ai_detail`), így a 🧠 Ellenőrzés
+  szűrői változatlanok. Újra sorra kerül a cikk, ha az előző javaslat hibás volt, vagy azóta tartalom készült hozzá.
+- **🧩 Saját szabályok** (`Cikkek/Triage/szabalyaim.txt`): név, csoport (✅ mindig kell · ⚖️ függ · ⛔ soha),
+  kulcsszavak, indoklás, „kell, ha” / „nem kell, ha”, példák (+ / −). Az AI-k ezeket veszik a legerősebbnek
+  (utána a hasonló korábbi döntéseidet, végül a profilt). Szerkeszthető űrlapon vagy 📝 szövegként.
+  A kártyán: 🧩 az illő szabály, 🆕 új eset (nincs illő szabály és indokolt hasonló döntés). Döntéskor az illő szabály
+  indoklása magától az indoklásba kerül (kapcsolóval, alap: be). 📌 (az indoklás sorában): a cikk példának egy szabályhoz.
+- **❓ Kérdések:** ahol az AI-k bizonytalanok (közös % a határ alatt, alap 50, vagy nem egyhangúak), 2–3 mondatban
+  leírják, mi hiányzik a profilodból (legfeljebb 30 / futás). A listában válaszolsz (ez lesz az indoklás és a
+  döntés), ➕ Szabálynak gombbal szabály is lehet belőle.
+- **🗒 Megjegyzések:** a napló törölt cikkeihez (`megj_kell = 1`) egymondatos „miért nem kellett” a tartalomból
+  (Claude, ha nincs: Gemini, GPT); utána a tartalom törlődik.
+- **📈 Pontosság:** AI-nként mennyire egyezett a döntéseiddel, és milyen gyakran tért el a másik kettőtől.
+- Költség, napló, ⏹ leállítás; zárolt képernyővel is fut (értesítés).
+
 ## 📓 Napló (naplo.db, v1.3)
 
 Minden eltávolított cikk (végleges törlés, AI-jóváhagyott törlés, 📚 BM-be küldés, duplikáció, összevonás)
@@ -216,8 +249,15 @@ viselkedéssel (a lekérdezések paraméterei szövegként kötődnek, az ATTACH
 Node 22+ kell: `npm run build`, majd `cd teszt && npm install && node run.mjs`.
 A Java-rész (Tartalom, TartalomSzolgaltatas) a laptopon, Android nélkül is tesztelve: paritás a Python-eredetivel
 (dátum, cím, témák, címkék, JSON), hamis hálózattal az AI-hibák, és a szolgáltatás teljes futása (keret, szünet, leállítás).
+v1.8: a Triage magja paritásban a laptopos triage2_core-ral (hasonlók, közös döntés), a TriageSzolgaltatas pedig
+valódi SQLite-tal (profil, javaslat, kérdés, AI kiesése, leállítás, megjegyzés).
 
 ## Verziók
+
+- **v1.8** – 🧭 Triage a telefonon: 📊 profil mind a négy fájlból, 🤖 AI-javaslatok (GPT, Claude, Gemini) választható
+  célokra és szűrőkkel, ❓ kérdések a bizonytalan cikkeknél, 🧩 saját szabálytábla (szerkesztő, 📌 példa, automatikus
+  indoklás kapcsolóval), 🆕 új eset jelzés, 🗒 megjegyzések a naplóba, 📈 pontosság. A 📥 / 📤 csere gombjai kikerültek
+  (a fül neve 🔀 Összevon).
 
 - **v1.7** – 📦 kötegelt tartalomírás Claude-dal (fél ár, az eredményt a háttérben, negyedóránként ellenőrzi és
   beírja); a 🏹 hb.db is lehet a tartalomírás célja; a kártyán „📦 Kötegben” jelzés.

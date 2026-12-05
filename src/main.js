@@ -9,6 +9,7 @@ import { createCsere } from './csere.js';
 import { createSettingsTabs } from './settings-tabs.js';
 import { createGyujtoTab } from './gyujto-ful.js';
 import { createTartalomTab } from './tartalom-ful.js';
+import { createTriageTab, illoSzabalyok, szabalyIndok, CSOPORT_NEV } from './triage-ful.js';
 import { ALAP_FEEDS } from './alap-feeds.js';
 import { DATA_COLS, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
 import pkg from '../package.json';
@@ -548,7 +549,8 @@ function refreshTab(tab) {
   else if (tab === 'ai') { refreshBulk('del'); refreshBulk('read'); }
   else if (tab === 'del') { refreshDeletableCount(); refreshFixCount(); }
   else if (tab === 'naplo') naploTab.refresh();
-  else if (tab === 'csere') refreshCsere();
+  else if (tab === 'csere') { /* v1.8: csak az összevonás maradt – nincs mit frissíteni */ }
+  else if (tab === 'triage') triageTab.refresh();
   else if (tab === 'gyujtes') gyujtoTab.refresh();
   else if (tab === 'tartalom') tartalomTab.refresh();
 }
@@ -775,7 +777,7 @@ function parseAiDetail(s) {
     if (!v || typeof v !== 'object') return null;
     const d = String(v.d ?? v.decision ?? v.dontes ?? '').toLowerCase();
     const p = Number(v.p ?? v.score ?? v.pct ?? v.szazalek);
-    return { name: AI_NAMES[String(name).toLowerCase()] || String(name), d: d.startsWith('t') ? 'torolni' : d ? 'olvasni' : '', p: Number.isFinite(p) ? Math.round(p) : null, r: String(v.r ?? v.reason ?? v.indoklas ?? '') };
+    return { name: AI_NAMES[String(name).toLowerCase()] || String(name), d: d.startsWith('t') ? 'torolni' : d ? 'olvasni' : '', p: Number.isFinite(p) ? Math.round(p) : null, r: String(v.r ?? v.reason ?? v.indoklas ?? ''), q: String(v.q ?? '') };
   };
   const list = Array.isArray(o) ? o.map((v, i) => one(v.name || v.ai || `AI ${i + 1}`, v)) : Object.entries(o).map(([k, v]) => one(k, v));
   return list.filter(Boolean);
@@ -829,9 +831,15 @@ function paintCard(r) {
     const det = parseAiDetail(r.ai_detail);
     const unsure = r.ai_score != null && Number(r.ai_score) < aiLimit;
     th += `<div class="tri-box ai${unsure ? ' unsure' : ''}">` +
-      det.map(x => `<div class="ai-row">${sugIcon(x.d)} <b>${esc(x.name)}</b> ${x.p != null ? `${x.p}%` : ''}${x.r ? `<div class="ai-why">${esc(x.r)}</div>` : ''}</div>`).join('') +
+      det.map(x => `<div class="ai-row">${sugIcon(x.d)} <b>${esc(x.name)}</b> ${x.p != null ? `${x.p}%` : ''}${x.r ? `<div class="ai-why">${esc(x.r)}</div>` : ''}${x.q ? `<div class="ai-why">❓ ${esc(x.q)}</div>` : ''}</div>`).join('') +
       `<div class="ai-row ai-sum">${sugIcon(r.ai_decision)} <b>Közös: ${r.ai_decision === 'torolni' ? 'törölni' : 'olvasni'}</b> ${r.ai_score != null ? `<b class="pct">${esc(r.ai_score)}%</b>` : ''}${unsure ? ` <span class="warn">⚠ bizonytalan (&lt;${aiLimit}%)</span>` : ''}</div>` +
       (r.ai_reason ? `<div class="ai-why">${esc(r.ai_reason)}</div>` : '') + '</div>';
+  }
+  // v1.8: 🧩 az illő saját szabályok, 🆕 új eset (nincs rá szabály és hasonló indokolt döntés)
+  const illo = illoSzabalyok(triageTab.szabalyok(), r.orig_title || r.title, r.custom_tags || r.tags, r.category);
+  let ujEset = false; try { ujEset = JSON.parse(r.ai_detail || '{}').uj === 1; } catch { /* nincs */ }
+  if (illo.length || ujEset) {
+    th += `<div class="card-szab">${illo.map(x => `🧩 ${esc(x.nev)} → ${esc(CSOPORT_NEV[x.csoport] || x.csoport)}`).join(' · ')}${ujEset && !illo.length ? '🆕 Új eset – nincs rá szabály és hasonló indokolt döntés: érdemes indokolni' : ''}</div>`;
   }
   $('card-tri').innerHTML = th;
 
@@ -1116,7 +1124,9 @@ async function doDecide(decision, by = 'en') {
   busy = true;
   try {
     const off = r.decision === decision && by === 'en';
-    const reason = $('reason-input').value.trim();
+    let reason = $('reason-input').value.trim();
+    // v1.8: ha nem írtál indoklást, és illik rá egy saját szabály, annak az indoka kerül a cikkhez (🧭 Triage – kapcsolható)
+    if (!reason && !off && triageTab.autoIndokBe()) reason = szabalyIndok(triageTab.szabalyok(), decision, r.orig_title || r.title, r.custom_tags || r.tags, r.category);
     lastAction = { type: 'state', snap: snapOf(r) };
     await saveState(r, off ? { decision: '', decided_by: '', decided_at: '', reason } : { decision, decided_by: by, decided_at: tsNow(), reason });
     scheduleStats();
@@ -1641,6 +1651,17 @@ const gyujtoTab = createGyujtoTab({
 });
 
 // ── 📝 Tartalomírás (⚙️ 📝 Tartalom fül) – lásd tartalom-ful.js és android-extra/Tartalom*.java ──
+// v1.8: 🧭 Triage (profil, AI-javaslatok, ❓ kérdések, 🧩 saját szabályok) – lásd triage-ful.js
+const triageTab = createTriageTab({
+  $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet, getPath, q, run,
+  isDbOpen: db => (db === 'naplo' ? naplo.isOpen() : !!(DBS[db] && DBS[db].open)), dbFile: db => DB_FILES[db] || db,
+  isTabVisible: () => $('settings-modal-overlay').classList.contains('show') && setTabs.current() === 'triage',
+  openTab: tab => { showSettings().then(() => setTabs.show(tab)); },
+  // a szabályok vagy a döntések változtak: a látott kártya és a számok frissülnek
+  onValtozas: csakKartya => { if (currentRec()) renderCard(); if (!csakKartya) scheduleStats(0); },
+});
+$('btn-pelda').onclick = () => { const r = currentRec(); if (r) triageTab.peldaKartyarol(r); };
+
 const tartalomTab = createTartalomTab({
   $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet, getPath, q, run,
   isDbOpen: db => !!(DBS[db] && DBS[db].open), dbFile: db => DB_FILES[db] || db,

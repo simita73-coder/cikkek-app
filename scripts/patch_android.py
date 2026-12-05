@@ -100,6 +100,19 @@ if "TartalomSzolgaltatas" not in text:
 """
     text = text.replace("</application>", service + "    </application>", 1)
 
+# v1.8: a Triage előtér-szolgáltatása (profil, AI-javaslatok, megjegyzések)
+if "TriageSzolgaltatas" not in text:
+    service = f"""        <service
+            android:name="{app_id}.TriageSzolgaltatas"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Hírcikkek AI-besorolása a felhasználó döntései alapján, a felhasználó kérésére" />
+        </service>
+"""
+    text = text.replace("</application>", service + "    </application>", 1)
+
 # v1.6.2: a gyűjtés ébresztőjének fogadója (és újraindítás / app-frissítés / óraállítás után az újraütemezés)
 if "GyujtoRiaszto" not in text:
     receiver = f"""        <receiver

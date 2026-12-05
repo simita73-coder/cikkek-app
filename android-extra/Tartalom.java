@@ -176,6 +176,8 @@ public final class Tartalom {
 
     public static class AlapHalozat implements Halozat {
         private final Random rnd = new Random();
+        /** v1.8: az AI-válasz olvasási ideje (a hosszú profilkészítésnél több kell). */
+        public int olvasasMs = 90000;
 
         @Override
         public Gyujto.Valasz get(String url) throws IOException {
@@ -189,7 +191,7 @@ public final class Tartalom {
                 c.setRequestMethod("POST");
                 c.setDoOutput(true);
                 c.setConnectTimeout(20000);
-                c.setReadTimeout(90000);
+                c.setReadTimeout(olvasasMs);
                 c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 for (Map.Entry<String, String> e : fejlecek.entrySet()) {
                     c.setRequestProperty(e.getKey(), e.getValue());

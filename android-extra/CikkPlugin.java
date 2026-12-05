@@ -1069,6 +1069,97 @@ public class CikkPlugin extends Plugin {
     // v1.6: 📝 TARTALOMÍRÁS (a futtató: TartalomSzolgaltatas, a mag: Tartalom)
     // ══════════════════════════════════════════════════════════════════════════
 
+    /** v1.8: a Triage eseménye az appnak (allapot / vege). */
+    static void triageEsemeny(String tipus, JSObject adat) {
+        CikkPlugin p = peldany;
+        if (p == null) {
+            return;
+        }
+        try {
+            adat.put("tipus", tipus);
+            p.notifyListeners("triage", adat);
+        } catch (Exception ignored) {
+            // az app közben bezárult
+        }
+    }
+
+    private static final String[] TRIAGE_BOOL = {"forr_hr", "forr_hb", "forr_bm", "forr_naplo", "d_indok", "d_nelkul", "d_aiok",
+        "cel_hr", "cel_hb", "cel_bm", "csakTartalom", "veletlen", "dontottekIs", "ai_openai", "ai_claude", "ai_gemini"};
+    private static final String[] TRIAGE_STR = {"hrPath", "hbPath", "bmPath", "naploPath", "triageDir",
+        "m_openai", "m_claude", "m_gemini", "pm_openai", "pm_claude", "pm_gemini", "arak"};
+    private static final Object[][] TRIAGE_INT = {{"adag", 100, 50000}, {"db", 1, 500000}, {"hasonlo", 0, 20},
+        {"kerdesHatar", 0, 100}, {"kerdesMax", 0, 1000}, {"megjMax", 1, 100000}};
+
+    /** v1.8: a 🧭 Triage beállításai (mind opcionális). */
+    @PluginMethod
+    public void triageBeallit(PluginCall call) {
+        try {
+            SharedPreferences.Editor ed = TriageSzolgaltatas.prefs(getContext()).edit();
+            for (String k : TRIAGE_BOOL) {
+                Boolean v = call.getBoolean(k);
+                if (v != null) {
+                    ed.putBoolean(k, v);
+                }
+            }
+            for (String k : TRIAGE_STR) {
+                String v = call.getString(k);
+                if (v != null) {
+                    ed.putString(k, v.trim());
+                }
+            }
+            for (Object[] x : TRIAGE_INT) {
+                Integer v = call.getInt((String) x[0]);
+                if (v != null) {
+                    ed.putInt((String) x[0], Math.max((Integer) x[1], Math.min((Integer) x[2], v)));
+                }
+            }
+            ed.commit();
+            call.resolve(TriageSzolgaltatas.allapot(getContext()));
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    @PluginMethod
+    public void triageAllapot(PluginCall call) {
+        try {
+            call.resolve(TriageSzolgaltatas.allapot(getContext()));
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    /** v1.8: ▶ feladat = profil | javaslat | megjegyzes (előtér-szolgáltatásként, értesítéssel). */
+    @PluginMethod
+    public void triageIndit(PluginCall call) {
+        try {
+            if (TriageSzolgaltatas.fut()) {
+                call.reject("Már fut egy Triage-feladat");
+                return;
+            }
+            if (TriageSzolgaltatas.aik(getContext()).isEmpty()) {
+                call.reject("Nincs bekapcsolt AI mentett kulccsal – a kulcsokat a 📝 Tartalom fülön mentheted");
+                return;
+            }
+            Intent i = new Intent(getContext(), TriageSzolgaltatas.class);
+            i.setAction(TriageSzolgaltatas.M_INDIT);
+            i.putExtra("feladat", call.getString("feladat", "javaslat"));
+            ContextCompat.startForegroundService(getContext(), i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    @PluginMethod
+    public void triageLeallit(PluginCall call) {
+        TriageSzolgaltatas.Motor m = TriageSzolgaltatas.motor;
+        if (m != null && m.isAlive()) {
+            m.leallit("⏹ Leállítva");
+        }
+        call.resolve();
+    }
+
     /** A tartalomírás eseménye az appnak (allapot / vege) – csak ha az app épp fut. */
     static void tartalomEsemeny(String tipus, JSObject adat) {
         CikkPlugin p = peldany;

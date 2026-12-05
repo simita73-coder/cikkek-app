@@ -1,0 +1,439 @@
+// ═══════════════════════════════════════════════════════════════════════════════
+// Cikkek – a ⚙️ 🧭 Triage fül (v1.8): a laptopos Hír Triage a telefonon.
+//
+// A munka a natív részben fut (android-extra/Triage.java + TriageSzolgaltatas.java), előtér-szolgáltatásként:
+//   📊 profil a saját döntéseidből (hr, hb, bm, napló – jelölőkkel), adagonként, AI-nként
+//   🤖 AI-javaslatok (és ❓ kérdések a bizonytalanokhoz) a kiválasztott fájlok eldöntetlen cikkeire
+//   🗒 egymondatos megjegyzés a napló törölt cikkeihez
+// Ez a fájl: a beállítások, a ❓ kérdések megválaszolása, a 🧩 saját szabályok szerkesztője
+// (Cikkek/Triage/szabalyaim.txt), a 📈 pontosság és az eltérések.
+// A kulcsok a 📝 Tartalom fülön vannak; az árak is onnan (modellenként).
+// ═══════════════════════════════════════════════════════════════════════════════
+import { MODELLEK } from './tartalom-ful.js';
+
+// ── 🧩 a szabályfájl (a Java Triage.szabalyok() párja – a két feldolgozás ugyanazt adja) ─────────
+export const foldHu = s => String(s ?? '').toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[\s\-_/.+%]+/g, ' ');
+const CSOP = { kell: '✅ kell', fugg: '⚖️ attól függ', nem: '🗑 nem kell' };
+export const CSOPORT_NEV = CSOP;
+
+export function parseSzabalyok(text) {
+  const out = []; let akt = null;
+  for (const sor0 of String(text || '').split('\n')) {
+    const sor = sor0.replace(/\r/g, '');
+    if (!sor.trim() || sor.trim().startsWith('#')) continue;
+    const f = sor.match(/^\s*\[(.+)]\s*$/);
+    if (f) { akt = { nev: f[1].trim(), csoport: 'kell', kulcsszavak: [], indoklas: '', igen: '', nem: '', peldak: [] }; out.push(akt); continue; }
+    const m = sor.match(/^\s*([^:#]{2,20}):\s*(.*)$/);
+    if (!akt || !m) continue;
+    const nyers = m[1].trim(), k = foldHu(nyers).trim(), v = m[2].trim();
+    if (k === 'csoport') { const c = foldHu(v); akt.csoport = /^(nem|soha|tor)/.test(c) ? 'nem' : /^(fugg|atto|eset)/.test(c) ? 'fugg' : 'kell'; }
+    else if (k === 'kulcsszavak' || k === 'kulcsszo') akt.kulcsszavak = v.split(',').map(x => x.trim()).filter(Boolean);
+    else if (k === 'indoklas' || k === 'indok') akt.indoklas = v;
+    else if (k === 'igen' || k === 'kell ha') akt.igen = v;
+    else if (k === 'nem' || k === 'nem kell ha') akt.nem = v;
+    else if (k.startsWith('pelda')) { const i = v.lastIndexOf(' | '); akt.peldak.push({ jo: !nyers.endsWith('-'), cim: i > 0 ? v.slice(0, i).trim() : v, url: i > 0 ? v.slice(i + 3).trim() : '' }); }
+  }
+  return out;
+}
+
+const FEJLEC = `# Cikkek – saját szabályaim (🧭 Triage). Az AI-k ezt kapják elsőként: erősebb a profilnál és a korábbi döntéseknél is.
+# Egy szabály a [Név] sortól a következő [ ]-ig tart. A mezők (a név kivételével mind elhagyható):
+#   csoport: kell | függ | nem
+#   kulcsszavak: vesszővel – a címben, a címkékben és a kategóriában keres (kis/nagybetű, ékezet mindegy)
+#   indoklás: egy mondat – döntéskor ez kerül a cikkhez, ha nem írsz sajátot (a 🧭 Triage fülön kapcsolható)
+#   igen: mikor kell (főleg a „függ” csoportnál)
+#   nem: mikor nem kell
+#   példa+: Cím | webcím      ← ilyen kell
+#   példa-: Cím | webcím      ← ilyen nem kell
+# A telefonon a 🧭 Triage fülön szerkeszthető, a laptopon bármilyen szövegszerkesztővel.
+`;
+
+export function szabalyokSzoveg(l) {
+  const cs = { kell: 'kell', fugg: 'függ', nem: 'nem' };
+  return FEJLEC + l.map(s => [`\n[${s.nev}]`, `csoport: ${cs[s.csoport] || 'kell'}`,
+    s.kulcsszavak.length ? `kulcsszavak: ${s.kulcsszavak.join(', ')}` : '', s.indoklas ? `indoklás: ${s.indoklas}` : '',
+    s.igen ? `igen: ${s.igen}` : '', s.nem ? `nem: ${s.nem}` : '',
+    ...s.peldak.map(p => `példa${p.jo ? '+' : '-'}: ${p.cim}${p.url ? ' | ' + p.url : ''}`)].filter(Boolean).join('\n')).join('\n') + '\n';
+}
+
+/** Az illő szabályok: valamelyik kulcsszó benne van a címben, a címkékben vagy a kategóriában. */
+export function illoSzabalyok(l, cim, cimkek, kat) {
+  const hol = ' ' + foldHu(`${cim || ''} ${cimkek || ''} ${kat || ''}`) + ' ';
+  return (l || []).filter(s => s.kulcsszavak.some(k => { const f = foldHu(k).trim(); return f && hol.includes(f); }));
+}
+
+/** Döntéskor a cikkhez kerülő indoklás az illő szabályokból (csak a döntéssel összeillők); '' ha nincs. */
+export function szabalyIndok(l, dontes, cim, cimkek, kat) {
+  const tor = dontes === 'torolni';
+  return illoSzabalyok(l, cim, cimkek, kat).filter(s => s.csoport === 'fugg' || (tor ? s.csoport === 'nem' : s.csoport === 'kell'))
+    .map(s => `🧩 ${s.nev}${s.csoport === 'fugg' ? (tor ? ' (nem kell)' : ' (kell)') : ''}: ${(s.csoport === 'fugg' ? (tor ? s.nem : s.igen) : '') || s.indoklas || ''}`.replace(/: $/, ''))
+    .join(' · ');
+}
+
+const AI = ['openai', 'claude', 'gemini'];
+const AI_NEV = { openai: 'GPT', claude: 'Claude', gemini: 'Gemini' };
+const normD = d => (String(d || '').toLowerCase().startsWith('t') ? 'torolni' : d ? 'olvasni' : '');
+const pad = n => String(n).padStart(2, '0');
+const mikor = ms => { if (!ms) return '–'; const d = new Date(ms); return `${d.getMonth() + 1}.${pad(d.getDate())}. ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const dollar = mikro => { const v = Number(mikro || 0) / 1e6; return '$' + (v < 0.01 && v > 0 ? v.toFixed(4) : v.toFixed(2)).replace('.', ','); };
+const tartam = ms => { const s = Math.round(ms / 1000); return s >= 3600 ? `${Math.floor(s / 3600)} ó ${Math.floor(s % 3600 / 60)} p` : s >= 60 ? `${Math.floor(s / 60)} p ${s % 60} mp` : `${s} mp`; };
+const egeszVagy = (v, a, b) => { const n = Number(String(v ?? '').trim()); return Number.isInteger(n) && n >= a && n <= b ? n : null; };
+const tsNow = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+
+/**
+ * env: { $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet, getPath, q, run, isDbOpen(db), dbFile(db), isTabVisible,
+ *        openTab, onValtozas }
+ */
+export function createTriageTab(env) {
+  const { $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet } = env;
+  let all = null;
+  let szab = [];                 // a betöltött szabályok
+  let szabBetoltve = false;
+  let szerk = -1;                // a szerkesztett szabály indexe (-1: új)
+  let pelda = null;              // 📌 a kártyáról: { cim, url, jo }
+  let kerdesek = [];             // a nyitott kérdések
+  let kIdx = 0;
+  const nincsNativ = () => typeof NATIVE.triageAllapot !== 'function';
+  const dirOf = p => String(p || '').replace(/\/[^/]*$/, '');
+  const tDir = () => dirOf(env.getPath('hr')) + '/Triage';
+  const szabPath = () => tDir() + '/szabalyaim.txt';
+
+  // ── az árak a 📝 Tartalom fül szerint (modellenként megjegyezve) ─────────────────────────────
+  function arak() {
+    let sajat = {}; try { sajat = JSON.parse(lsGet('ck_tt_arak', '{}')) || {}; } catch { /* nincs */ }
+    const o = {};
+    for (const l of Object.values(MODELLEK)) for (const x of l) o[x.m] = [x.be, x.ki];
+    return { ...o, ...sajat };
+  }
+  async function beallit(o) {
+    if (nincsNativ()) return null;
+    try {
+      all = await NATIVE.triageBeallit({ hrPath: env.getPath('hr'), hbPath: env.getPath('hb'), bmPath: env.getPath('bm'),
+        naploPath: env.getPath('naplo'), triageDir: tDir(), arak: JSON.stringify(arak()), ...o });
+      return all;
+    } catch (e) { toast('⚠️ ' + errText(e), 4000); return null; }
+  }
+  async function frissitAllapot() {
+    if (nincsNativ()) return null;
+    try { all = await NATIVE.triageAllapot(); } catch { /* marad */ }
+    return all;
+  }
+
+  function esemeny(ev) {
+    if (!ev) return;
+    all = ev;
+    if (ev.tipus === 'vege') {
+      toast(`🧭 Triage vége: ${ev.ok || ''}`, 5000);
+      if (env.onValtozas) env.onValtozas();
+      if (env.isTabVisible()) refresh();
+      return;
+    }
+    if (env.isTabVisible()) { paintFutas(); paintNaplo(); }
+  }
+  try { NATIVE.addListener('triage', esemeny); } catch { /* böngészőben nincs */ }
+
+  // ── 🧩 szabályok betöltése / mentése ─────────────────────────────────────────────────────────
+  async function szabalyBetolt() {
+    try { const r = await NATIVE.readText({ path: szabPath() }); szab = parseSzabalyok(r && r.exists ? r.text : ''); }
+    catch { szab = []; }
+    szabBetoltve = true;
+    return szab;
+  }
+  async function szabalyMent() {
+    await NATIVE.writeText({ path: szabPath(), text: szabalyokSzoveg(szab) });
+    if (env.onValtozas) env.onValtozas();
+  }
+
+  // ── állapot ──────────────────────────────────────────────────────────────────────────────────
+  const FELADAT = { profil: '📊 Profilkészítés', javaslat: '🤖 AI-javaslatok', megjegyzes: '🗒 Megjegyzések' };
+  function paintFutas() {
+    const box = $('tg-status');
+    if (nincsNativ()) { box.className = 'box no'; box.textContent = 'A Triage-hoz az új (v1.8) APK kell.'; return; }
+    const a = all || {};
+    if (a.fut) {
+      box.className = 'box ok tt-fix';
+      const sor = h => `<div class="tt-sor">${h || '&nbsp;'}</div>`;
+      box.innerHTML = sor(`▶ ${esc(FELADAT[a.feladat] || a.feladat)} · ${esc(tartam(Date.now() - (a.kezdet || Date.now())))}`) +
+        sor(a.futOssz ? `<b>${fmt(a.futDb || 0)}</b> / ${fmt(a.futOssz)}${a.futKerdes ? ` · ❓ ${fmt(a.futKerdes)}` : ''}${a.futUj ? ` · 🆕 ${fmt(a.futUj)}` : ''}${a.futHibas ? ` · ⚠️ ${fmt(a.futHibas)}` : ''}` : '&nbsp;') +
+        sor(`Költség: ${dollar(a.futMikro)}`) + sor(esc(a.allapot || ''));
+    } else {
+      let u = null; try { u = JSON.parse(a.utolso || 'null'); } catch { /* nincs */ }
+      box.className = 'box' + (u && u.hiba ? ' no' : '');
+      box.innerHTML = '⏹ Nem fut' + (u ? `<br>Legutóbb (${esc(mikor(u.kezdet))}): ${esc(FELADAT[u.feladat] || u.feladat)} · ${esc(u.ok || '')} · ${dollar(u.mikro)} · ${esc(tartam(u.ms || 0))}` : '');
+    }
+    for (const id of ['tg-profil', 'tg-javaslat', 'tg-megj']) { $(id).style.display = a.fut ? 'none' : ''; $(id).disabled = nincsNativ(); }
+    $('tg-stop').style.display = a.fut ? '' : 'none';
+    $('tg-koltseg').innerHTML = `Összesen: <b>${dollar(a.osszMikro)}</b> (profil, javaslat, megjegyzés)`;
+  }
+  function paintNaplo() {
+    let l = []; try { l = JSON.parse((all && all.naplo) || '[]'); } catch { /* nincs */ }
+    $('tg-naplo').innerHTML = l.slice(0, 30).map(x => `<div class="gy-row${['⛔', '⚠️'].includes(x.j) ? ' err' : ''}">` +
+      `<span class="gy-n">${esc(x.j)} ${esc(x.c)}</span><span class="tt-ido">${esc(mikor(x.t).slice(-5))}</span>` +
+      (x.i ? `<span class="gy-t">${esc(x.i)}</span>` : '') + '</div>').join('');
+  }
+
+  // ── beállítások ──────────────────────────────────────────────────────────────────────────────
+  const JELOLOK = { 'tg-forr-hr': 'forr_hr', 'tg-forr-hb': 'forr_hb', 'tg-forr-bm': 'forr_bm', 'tg-forr-naplo': 'forr_naplo',
+    'tg-d-indok': 'd_indok', 'tg-d-nelkul': 'd_nelkul', 'tg-d-aiok': 'd_aiok', 'tg-cel-hr': 'cel_hr', 'tg-cel-hb': 'cel_hb', 'tg-cel-bm': 'cel_bm',
+    'tg-csak-tart': 'csakTartalom', 'tg-veletlen': 'veletlen', 'tg-dontottek': 'dontottekIs' };
+  const LEPTETO = { adag: ['tg-adag', 100, 50000, 'Adag mérete'], db: ['tg-db', 1, 500000, 'Cikkek száma'], hasonlo: ['tg-hasonlo', 0, 20, 'Hasonló döntések'],
+    kerdesHatar: ['tg-khatar', 0, 100, 'Kérdés-határ (%)'], kerdesMax: ['tg-kmax', 0, 1000, 'Kérdések futásonként'], megjMax: ['tg-megjmax', 1, 100000, 'Megjegyzések futásonként'] };
+  function paintBeall() {
+    const a = all || {};
+    for (const [id, k] of Object.entries(JELOLOK)) $(id).checked = !!a[k];
+    for (const [k, [id]] of Object.entries(LEPTETO)) if (a[k] != null) $(id).value = a[k];
+    $('tg-db-label').textContent = a.veletlen ? 'véletlenszerűen kiválasztott cikk' : 'a legújabb cikkek közül';
+    $('tg-auto-indok').checked = autoIndokBe();
+    const aik = a.aik || {};
+    $('tg-aik').innerHTML = AI.map(ai => {
+      const x = aik[ai] || {};
+      return `<div class="tg-ai"><div class="check-row" style="border-bottom:none"><input type="checkbox" id="tg-ai-${ai}"${x.be !== false ? ' checked' : ''}>` +
+        `<label for="tg-ai-${ai}"><b>${AI_NEV[ai]}</b> ${x.kulcs ? '🔑' : '<span class="gy-err">✘ nincs kulcs (📝 Tartalom fül)</span>'}</label></div>` +
+        `<div class="tt-row"><input type="text" class="txt-input mono" id="tg-m-${ai}" value="${esc(x.m || '')}" placeholder="besorolás" autocapitalize="off" spellcheck="false">` +
+        `<input type="text" class="txt-input mono" id="tg-pm-${ai}" value="${esc(x.pm || '')}" placeholder="profil" autocapitalize="off" spellcheck="false"></div>` +
+        `<div class="info" style="margin-top:2px">${x.profil ? `📊 profil: ${esc(mikor(x.profilIdo))} · ${fmt(x.profilDb || 0)} döntésből <button class="tg-mini" data-profil="${ai}">👁 megnéz</button>` : '📊 még nincs profil'}</div></div>`;
+    }).join('');
+    for (const ai of AI) $('tg-ai-' + ai).onchange = async () => { await beallit({ ['ai_' + ai]: $('tg-ai-' + ai).checked }); toast(`${AI_NEV[ai]}: ${$('tg-ai-' + ai).checked ? 'be' : 'ki'}`, 1500); };
+  }
+
+  async function paintSzamok() {
+    // a profil óta hozott új döntések, a nyitott kérdések, a megjegyzésre várók
+    const a = all || {};
+    let uj = 0;
+    try {
+      for (const db of ['hr', 'hb', 'bm']) if (env.isDbOpen(db)) uj += Number((await env.q(db, "SELECT COUNT(*) FROM bookmarks WHERE COALESCE(decision, '') <> '' AND COALESCE(decided_by, '') IN ('en', '')"))[0][0]) || 0;
+    } catch { /* nem végzetes */ }
+    const kul = a.profilKeszult ? uj - (a.profilDontesek || 0) : 0;
+    $('tg-profil-info').innerHTML = a.profilKeszult
+      ? `Legutóbbi profil: <b>${esc(mikor(a.profilKeszult))}</b> · ${fmt(a.profilDontesek || 0)} döntésből` + (kul >= 500 ? `<br>💡 Azóta kb. ${fmt(kul)} új döntésed van – érdemes új profilt készíteni.` : '')
+      : 'Még nincs profil – előbb ezt készítsd el.';
+    try {
+      const n = env.isDbOpen('naplo') ? Number((await env.q('naplo', 'SELECT COUNT(*) FROM naplo WHERE megj_kell = 1'))[0][0]) || 0 : null;
+      $('tg-megj-info').textContent = n == null ? 'A napló nincs megnyitva.' : n ? `${fmt(n)} törölt cikk vár megjegyzésre.` : 'Nincs megjegyzésre váró cikk.';
+    } catch { $('tg-megj-info').textContent = '–'; }
+  }
+
+  // ── ❓ kérdések ──────────────────────────────────────────────────────────────────────────────
+  const KERDES_SQL = "SELECT id, COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(url, ''), COALESCE(note, ''), COALESCE(ai_detail, ''), " +
+    "COALESCE(ai_decision, ''), ai_score, COALESCE(NULLIF(domain, ''), source, ''), COALESCE(category, ''), COALESCE(NULLIF(TRIM(custom_tags), ''), tags, '') " +
+    "FROM bookmarks WHERE COALESCE(decision, '') = '' AND COALESCE(ai_detail, '') LIKE '%\"kerdes\":1%' ORDER BY ai_score LIMIT 200";
+  async function kerdesBetolt() {
+    kerdesek = [];
+    for (const db of ['hr', 'hb', 'bm']) {
+      if (!env.isDbOpen(db)) continue;
+      try {
+        for (const r of await env.q(db, KERDES_SQL)) {
+          let det = {}; try { det = JSON.parse(r[4]); } catch { /* sérült */ }
+          kerdesek.push({ db, id: r[0], cim: r[1], url: r[2], note: r[3], det, d: r[5], p: r[6], dom: r[7], kat: r[8], cimkek: r[9] });
+        }
+      } catch { /* régi felépítés */ }
+    }
+    kerdesek.sort((a, b) => (a.p ?? 0) - (b.p ?? 0));
+    if (kIdx >= kerdesek.length) kIdx = 0;
+    paintKerdes();
+  }
+  function paintKerdes() {
+    const box = $('tg-kerdes');
+    $('tg-kerdes-info').textContent = kerdesek.length ? `${fmt(kerdesek.length)} nyitott kérdés – a legbizonytalanabbak elöl` : 'Nincs nyitott kérdés. (A bizonytalan cikkekhez az AI-javaslatok futása közben készülnek.)';
+    if (!kerdesek.length) { box.innerHTML = ''; return; }
+    const k = kerdesek[kIdx];
+    const ai = AI.filter(x => k.det[x]).map(x => {
+      const v = k.det[x];
+      return `<div class="ai-row">${normD(v.d) === 'torolni' ? '🗑' : normD(v.d) ? '📖' : '⚠️'} <b>${AI_NEV[x]}</b> ${v.p != null ? v.p + '%' : ''}` +
+        (v.q ? `<div class="tg-q">❓ ${esc(v.q)}</div>` : v.r ? `<div class="ai-why">${esc(v.r)}</div>` : '') + '</div>';
+    }).join('');
+    box.innerHTML = `<div class="tg-kartya"><div class="tg-kfej">${kIdx + 1} / ${kerdesek.length} · ${esc(env.dbFile(k.db))} · ${esc(k.dom)}${k.kat ? ' · ' + esc(k.kat) : ''}</div>` +
+      `<div class="tg-kcim">${esc(k.cim)}</div>${k.note ? `<div class="ai-note">${esc(k.note)}</div>` : ''}` +
+      `<div class="tri-box ai">${ai}<div class="ai-row ai-sum">Közös: ${k.d === 'torolni' ? '🗑 törölni' : '📖 olvasni'} ${k.p != null ? `<b>${k.p}%</b>` : ''}</div></div>` +
+      `<textarea id="tg-valasz" class="txt-input" rows="3" placeholder="✍️ A válaszod (indoklás) – ebből tanul a következő profil"></textarea>` +
+      `<div class="tt-row"><button class="big-btn2" id="tg-k-kell">📖 Kell</button><button class="big-btn2" id="tg-k-nem">🗑 Nem kell</button></div>` +
+      `<div class="tt-row"><button class="big-btn2" id="tg-k-tovabb">⏭ Később</button><button class="big-btn2" id="tg-k-szab">➕ Szabálynak</button><button class="big-btn2" id="tg-k-nyit">🌐 Cikk</button></div></div>`;
+    $('tg-k-kell').onclick = () => kerdesValasz('olvasni');
+    $('tg-k-nem').onclick = () => kerdesValasz('torolni');
+    $('tg-k-tovabb').onclick = () => { kIdx = (kIdx + 1) % kerdesek.length; paintKerdes(); };
+    $('tg-k-nyit').onclick = async () => { try { await NATIVE.openUrl({ url: k.url }); } catch (e) { toast('❌ ' + errText(e), 3000); } };
+    $('tg-k-szab').onclick = () => {
+      const v = $('tg-valasz').value.trim();
+      szerkeszt(-1, { nev: '', csoport: 'kell', kulcsszavak: [], indoklas: v, igen: '', nem: '', peldak: [{ jo: true, cim: k.cim, url: k.url }] });
+      toast('🧩 Új szabály a válaszodból – add meg a nevét és a kulcsszavakat', 3500);
+    };
+  }
+  async function kerdesValasz(dontes) {
+    const k = kerdesek[kIdx]; if (!k) return;
+    const v = $('tg-valasz').value.trim();
+    if (!v && !confirm('Indoklás nélkül döntesz? (A válaszodból tanul a következő profil.)')) return;
+    try {
+      const t = tsNow();
+      await env.run(k.db, 'UPDATE bookmarks SET decision = ?, decided_by = ?, decided_at = ?, reason = ?, updated_at = ? WHERE id = ?', [dontes, 'en', t, v, t, k.id]);
+      toast(`${dontes === 'torolni' ? '🗑 Nem kell' : '📖 Kell'}${v ? ' + indoklás' : ''}`, 1800);
+      kerdesek.splice(kIdx, 1);
+      if (kIdx >= kerdesek.length) kIdx = 0;
+      paintKerdes();
+      if (env.onValtozas) env.onValtozas();
+    } catch (e) { toast('❌ ' + errText(e), 4000); }
+  }
+
+  // ── 🧩 szabályok: lista, szerkesztő, szöveges mód ─────────────────────────────────────────────
+  function paintSzabalyok() {
+    const l = $('tg-szab-lista');
+    $('tg-pelda-info').style.display = pelda ? '' : 'none';
+    if (pelda) $('tg-pelda-info').innerHTML = `📌 Melyik szabály példája legyen: <b>${esc(pelda.cim)}</b>? Koppints a ✔ (kell) vagy a ✘ (nem kell) gombra. <button class="tg-mini" id="tg-pelda-megse">Mégse</button>`;
+    l.innerHTML = szab.length ? szab.map((s, i) => `<div class="gy-row tt-hk"><span class="gy-n">${esc(CSOP[s.csoport].split(' ')[0])} ${esc(s.nev)}</span>` +
+      `<span class="gy-u">${s.peldak.length ? '📌' + s.peldak.length : ''}</span>` +
+      (pelda ? `<span><button class="tt-hk-btn" data-pj="${i}">✔</button><button class="tt-hk-btn" data-pr="${i}">✘</button></span>` : `<button class="tt-hk-btn" data-sz="${i}" title="Szerkesztés">✏️</button>`) +
+      `<span class="gy-t">${esc(s.kulcsszavak.join(', ') || '(nincs kulcsszó)')}${s.indoklas ? ' — ' + esc(s.indoklas) : ''}</span></div>`).join('')
+      : '<div class="info" style="padding:8px">Még nincs szabály. ➕ Új szabály, vagy 📝 Szövegként (beillesztheted az egészet).</div>';
+    if (pelda) $('tg-pelda-megse').onclick = () => { pelda = null; paintSzabalyok(); };
+  }
+  function szerkeszt(i, s) {
+    szerk = i;
+    const x = s || szab[i];
+    $('tg-szab-edit').style.display = '';
+    $('tg-sz-nev').value = x.nev; $('tg-sz-kulcs').value = x.kulcsszavak.join(', ');
+    $('tg-sz-indok').value = x.indoklas; $('tg-sz-igen').value = x.igen; $('tg-sz-nem').value = x.nem;
+    $('tg-sz-peldak').value = x.peldak.map(p => `${p.jo ? '+' : '-'} ${p.cim}${p.url ? ' | ' + p.url : ''}`).join('\n');
+    document.querySelectorAll('#tg-sz-csop button').forEach(b => b.classList.toggle('on', b.dataset.cs === x.csoport));
+    $('tg-sz-torol').style.display = i >= 0 ? '' : 'none';
+    $('tg-szab-edit').scrollIntoView({ block: 'nearest' });
+  }
+  $('tg-szab-lista').addEventListener('click', async ev => {
+    const b = ev.target.closest('[data-sz],[data-pj],[data-pr]'); if (!b) return;
+    if (b.dataset.sz != null) { szerkeszt(Number(b.dataset.sz)); return; }
+    const i = Number(b.dataset.pj ?? b.dataset.pr), jo = b.dataset.pj != null;
+    szab[i].peldak.push({ jo, cim: pelda.cim, url: pelda.url });
+    try { await szabalyMent(); toast(`📌 Példa (${jo ? 'kell' : 'nem kell'}) → ${szab[i].nev}`, 2500); } catch (e) { toast('❌ ' + errText(e), 4000); }
+    pelda = null; paintSzabalyok();
+  });
+  document.querySelectorAll('#tg-sz-csop button').forEach(b => b.addEventListener('click', () =>
+    document.querySelectorAll('#tg-sz-csop button').forEach(x => x.classList.toggle('on', x === b))));
+  $('tg-szab-uj').onclick = () => szerkeszt(-1, { nev: '', csoport: 'kell', kulcsszavak: [], indoklas: '', igen: '', nem: '', peldak: [] });
+  $('tg-sz-megse').onclick = () => { $('tg-szab-edit').style.display = 'none'; };
+  $('tg-sz-ment').onclick = async () => {
+    const nev = $('tg-sz-nev').value.trim().replace(/[[\]]/g, '');
+    if (!nev) { toast('⚠️ Adj nevet a szabálynak', 2500); return; }
+    const egysor = v => v.replace(/\s*\n\s*/g, ' ').trim();
+    const s = { nev, csoport: (document.querySelector('#tg-sz-csop button.on') || {}).dataset?.cs || 'kell',
+      kulcsszavak: $('tg-sz-kulcs').value.split(',').map(x => x.trim()).filter(Boolean),
+      indoklas: egysor($('tg-sz-indok').value), igen: egysor($('tg-sz-igen').value), nem: egysor($('tg-sz-nem').value),
+      peldak: $('tg-sz-peldak').value.split('\n').map(x => x.trim()).filter(Boolean).map(x => {
+        const jo = !x.startsWith('-'); const t = x.replace(/^[+-]\s*/, ''); const i = t.lastIndexOf(' | ');
+        return { jo, cim: i > 0 ? t.slice(0, i).trim() : t, url: i > 0 ? t.slice(i + 3).trim() : '' };
+      }) };
+    if (szerk >= 0) szab[szerk] = s; else szab.push(s);
+    try { await szabalyMent(); toast(`🧩 Mentve: ${nev}`, 2000); $('tg-szab-edit').style.display = 'none'; paintSzabalyok(); }
+    catch (e) { toast('❌ ' + errText(e), 4000); }
+  };
+  $('tg-sz-torol').onclick = async () => {
+    if (szerk < 0 || !confirm(`Törlöd ezt a szabályt: ${szab[szerk].nev}?`)) return;
+    szab.splice(szerk, 1);
+    try { await szabalyMent(); toast('🗑 Szabály törölve', 2000); $('tg-szab-edit').style.display = 'none'; paintSzabalyok(); }
+    catch (e) { toast('❌ ' + errText(e), 4000); }
+  };
+  $('tg-szab-szoveg').onclick = async () => {
+    const r = $('tg-szab-raw');
+    if (r.style.display === 'none') {
+      try { const f = await NATIVE.readText({ path: szabPath() }); $('tg-raw').value = f && f.exists ? f.text : szabalyokSzoveg(szab); }
+      catch { $('tg-raw').value = szabalyokSzoveg(szab); }
+      r.style.display = '';
+    } else r.style.display = 'none';
+  };
+  $('tg-raw-ment').onclick = async () => {
+    const t = $('tg-raw').value;
+    try {
+      await NATIVE.writeText({ path: szabPath(), text: t.endsWith('\n') ? t : t + '\n' });
+      szab = parseSzabalyok(t); paintSzabalyok(); $('tg-szab-raw').style.display = 'none';
+      toast(`🧩 Mentve: ${szab.length} szabály`, 2500);
+      if (env.onValtozas) env.onValtozas();
+    } catch (e) { toast('❌ ' + errText(e), 4000); }
+  };
+  const autoIndokBe = () => lsGet('ck_tg_auto_indok', '1') === '1';
+  $('tg-auto-indok').onchange = () => { lsSet('ck_tg_auto_indok', $('tg-auto-indok').checked ? '1' : '0'); toast($('tg-auto-indok').checked ? '🧩 A szabály indoka a cikkhez kerül' : '🧩 Kikapcsolva', 2000); };
+
+  // ── 📈 pontosság és eltérés ──────────────────────────────────────────────────────────────────
+  async function paintPontossag() {
+    const box = $('tg-pontos');
+    box.textContent = 'Számolás…';
+    const st = Object.fromEntries(AI.map(a => [a, { n: 0, ok: 0, elt: 0, h: 0 }]));
+    try {
+      for (const db of ['hr', 'hb', 'bm']) {
+        if (!env.isDbOpen(db)) continue;
+        for (const [dec, by, det0] of await env.q(db, "SELECT COALESCE(decision, ''), COALESCE(decided_by, ''), ai_detail FROM bookmarks WHERE COALESCE(ai_detail, '') LIKE '{%' ORDER BY id DESC LIMIT 30000")) {
+          let det; try { det = JSON.parse(det0); } catch { continue; }
+          const v = Object.fromEntries(AI.filter(a => det[a] && normD(det[a].d)).map(a => [a, normD(det[a].d)]));
+          if (dec && (by === 'en' || by === '')) for (const [a, d] of Object.entries(v)) { st[a].n++; if (d === (dec === 'torolni' ? 'torolni' : 'olvasni')) st[a].ok++; }
+          const ks = Object.keys(v);
+          if (ks.length === 3) for (const a of ks) { st[a].h++; const mas = ks.filter(x => x !== a); if (v[mas[0]] === v[mas[1]] && v[a] !== v[mas[0]]) st[a].elt++; }
+        }
+      }
+      const pct = (a, b) => (b ? Math.round(a * 100 / b) + '%' : '–');
+      box.innerHTML = '<table class="tg-tabla"><tr><th>AI</th><th>Egyezik veled</th><th>Eltér a másik kettőtől</th></tr>' +
+        AI.map(a => `<tr><td>${AI_NEV[a]}</td><td><b>${pct(st[a].ok, st[a].n)}</b> <small>(${fmt(st[a].n)})</small></td><td>${pct(st[a].elt, st[a].h)} <small>(${fmt(st[a].h)})</small></td></tr>`).join('') +
+        '</table>';
+    } catch (e) { box.textContent = '❌ ' + errText(e); }
+  }
+
+  // ── gombok ───────────────────────────────────────────────────────────────────────────────────
+  async function indit(feladat) {
+    if (nincsNativ()) return;
+    const a = await beallit({});
+    if (!a) return;
+    try { const r = await NATIVE.ertesitesEngedely(); if (r && !r.granted) toast('🔔 Engedélyezd az értesítést – abban látod, hol tart', 3500); } catch { /* régi */ }
+    try {
+      await NATIVE.triageIndit({ feladat });
+      toast(`🧭 ${FELADAT[feladat]} indul`, 2500);
+      setTimeout(() => frissitAllapot().then(() => { paintFutas(); paintNaplo(); }), 1200);
+    } catch (e) { toast('⚠️ ' + errText(e), 4500); }
+  }
+  $('tg-profil').onclick = () => indit('profil');
+  $('tg-javaslat').onclick = () => indit('javaslat');
+  $('tg-megj').onclick = () => indit('megjegyzes');
+  $('tg-stop').onclick = async () => { try { await NATIVE.triageLeallit(); toast('⏹ Leáll a folyamatban lévő kérés után', 2500); } catch (e) { toast('⚠️ ' + errText(e), 3000); } };
+  for (const [id, k] of Object.entries(JELOLOK)) $(id).onchange = async () => { await beallit({ [k]: $(id).checked }); paintBeall(); };
+  document.querySelectorAll('[data-tg]').forEach(btn => btn.addEventListener('click', () => {
+    const [mezo, lepes] = btn.dataset.tg.split(':'); const [id, a, b] = LEPTETO[mezo];
+    const v = egeszVagy($(id).value, a, b) ?? a; $(id).value = Math.max(a, Math.min(b, v + Number(lepes)));
+  }));
+  document.querySelectorAll('[data-tg-ok]').forEach(btn => btn.addEventListener('click', async () => {
+    const k = btn.dataset.tgOk; const [id, a, b, nev] = LEPTETO[k];
+    const v = egeszVagy($(id).value, a, b);
+    if (v == null) { toast(`⚠️ ${fmt(a)} és ${fmt(b)} közötti egész számot írj`, 3000); paintBeall(); return; }
+    await beallit({ [k]: v }); paintBeall(); toast(`✔ ${nev}: ${fmt(v)}`, 2000);
+  }));
+  $('tg-modell-ment').onclick = async () => {
+    const o = {}; for (const ai of AI) { o['m_' + ai] = $('tg-m-' + ai).value.trim(); o['pm_' + ai] = $('tg-pm-' + ai).value.trim(); }
+    await beallit(o); paintBeall(); toast('✔ Modellek mentve (az árakat a 📝 Tartalom fülön állíthatod)', 3000);
+  };
+  $('tg-aik').addEventListener('click', async ev => {
+    const b = ev.target.closest('[data-profil]'); if (!b) return;
+    const view = $('tg-profil-view');
+    try {
+      const r = await NATIVE.readText({ path: `${tDir()}/profil_${b.dataset.profil}.txt` });
+      view.textContent = r && r.exists ? r.text : '(nincs profil)'; view.style.display = '';
+      view.scrollIntoView({ block: 'nearest' });
+    } catch (e) { toast('❌ ' + errText(e), 3000); }
+  });
+  $('tg-pontos-btn').onclick = paintPontossag;
+  $('tg-kerdes-btn').onclick = kerdesBetolt;
+
+  async function refresh() {
+    if (nincsNativ()) { paintFutas(); return; }
+    await beallit({});
+    paintFutas(); paintNaplo(); paintBeall();
+    await szabalyBetolt(); paintSzabalyok();
+    await paintSzamok();
+    await kerdesBetolt();
+  }
+
+  /** 📌 a kártyáról: a cikk egy szabály példája lesz (a 🧭 fülön kell kiválasztani, melyiké). */
+  async function peldaKartyarol(r) {
+    pelda = { cim: r.orig_title || r.title || r.url, url: r.url || '' };
+    if (!szabBetoltve) await szabalyBetolt();
+    env.openTab('triage');
+    setTimeout(() => { paintSzabalyok(); const l = $('tg-szab-lista'); if (l) l.scrollIntoView({ block: 'center' }); }, 400);
+  }
+
+  // indításkor a szabályok (a kártya 🧩 sorához és az automatikus indokláshoz)
+  szabalyBetolt().then(() => { if (env.onValtozas) env.onValtozas(true); });
+
+  return { refresh, frissitAllapot, szabalyok: () => szab, autoIndokBe, peldaKartyarol };
+}
