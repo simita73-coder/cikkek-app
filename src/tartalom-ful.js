@@ -9,6 +9,8 @@
 //   • kiírja az állapotot, a költséget, a legutóbbi cikkeket és az előzményeket
 //   • ↻ a hibás cikkek visszatétele a sorba (a cél-adatbázisban)
 //   • a statisztika-sorban: 📝 a futás közben kész cikkek száma
+//   • v1.7: 🏹 hb.db is lehet cél; 📦 kötegelt mód (Claude, fél ár): a telefon letölti a cikkeket, kötegben
+//     küldi el, az eredményt a KotegWorker negyedóránként ellenőrzi és beírja (bezárt appnál is)
 // ═══════════════════════════════════════════════════════════════════════════════
 
 /** Ajánlott modellek, árral ($ / 1 millió token: be / ki). null: az árat neked kell beírnod. */
@@ -48,8 +50,9 @@ const arVagy = v => { const s = String(v ?? '').trim().replace(',', '.'); if (s 
 /** A cél-adatbázis feldolgozandó cikkei (ugyanaz a feltétel, mint a TartalomSzolgaltatas-ban). */
 export const FELTETEL = {
   hr: "(ai_status = '' OR ai_status IS NULL) AND COALESCE(url, '') <> ''",
-  bm: "TRIM(COALESCE(note, '')) = '' AND COALESCE(ai_status, '') NOT LIKE 'HIBA%' AND COALESCE(url, '') <> ''",
+  bm: "TRIM(COALESCE(note, '')) = '' AND COALESCE(ai_status, '') NOT LIKE 'HIBA%' AND COALESCE(ai_status, '') NOT LIKE 'KÖTEG%' AND COALESCE(url, '') <> ''",
 };
+FELTETEL.hb = FELTETEL.bm;              // v1.7: a hb.db ugyanúgy (nincs összefoglalója, nem hibás, nincs kötegben)
 
 // v1.6.2: ❌ Hibák oka – a „HIBA: …” jelölésű cikkek csoportosítva (a natív motor hibaszövegei szerint),
 // csoportonként visszatehetők a sorba. A sorrend számít: az első illeszkedő csoport nyer.
@@ -59,7 +62,7 @@ export const HIBA_CSOPORT = [
   { k: 'rovid', ikon: '📄', nev: 'Túl rövid (nem cikk, fizetős, blokkolt)', minta: ["HIBA: túl rövid tartalom%"] },
   { k: 'suti', ikon: '🍪', nev: 'Süti-/hozzájárulási oldal', minta: ["HIBA: süti-%", "HIBA: hozzájárulási%"], tipp: 'böngésző nélkül nem olvasható' },
   { k: 'nemcikk', ikon: '🤖', nev: 'Az AI szerint nem cikk', minta: ["HIBA: NEM CIKK%"], tipp: 'újra általában fölösleges' },
-  { k: 'ai', ikon: '⚠️', nev: 'AI-válaszhiba', minta: ["HIBA: érvénytelen AI-válasz%", "HIBA: üres összefoglaló%", "HIBA: az AI nem dolgozta fel%"], tipp: 'újra érdemes' },
+  { k: 'ai', ikon: '⚠️', nev: 'AI-válaszhiba', minta: ["HIBA: érvénytelen AI-válasz%", "HIBA: üres összefoglaló%", "HIBA: az AI nem dolgozta fel%", "HIBA: AI-kérés hibás%"], tipp: 'újra érdemes' },
   { k: 'program', ikon: '⚙️', nev: 'Feldolgozási hiba', minta: ["HIBA: feldolgozási hiba%"] },
 ];
 const sqlStr = (x) => "'" + String(x).replace(/'/g, "''") + "'";
@@ -92,7 +95,7 @@ export function createTartalomTab(env) {
   async function beallit(o) {
     if (nincsNativ()) return null;
     try {
-      all = await NATIVE.tartalomBeallit({ hrPath: env.getPath('hr'), bmPath: env.getPath('bm'), ...o });
+      all = await NATIVE.tartalomBeallit({ hrPath: env.getPath('hr'), bmPath: env.getPath('bm'), hbPath: env.getPath('hb'), ...o });
       return all;
     } catch (e) { toast('⚠️ ' + errText(e), 4000); return null; }
   }
@@ -107,7 +110,16 @@ export function createTartalomTab(env) {
   function esemeny(ev) {
     if (!ev) return;
     const voltFut = all && all.fut;
+    const voltKesz = kotegKeszek(all);
     all = ev;
+    if (ev.tipus === 'koteg') {               // v1.7: a KotegWorker ellenőrzött (kész köteg: eredmény beírva)
+      const ujak = kotegLista(ev).filter(k => k.statusz === 'feldolgozva' && !voltKesz.has(k.id));
+      for (const k of ujak) toast(`📦 Köteg kész (${env.dbFile(k.cel)}): ${fmt(k.kesz)} kész · ${fmt(k.hibas)} hibás · ${fmt(k.vissza)} vissza a sorba · ${dollar(k.mikro)}`, 5000);
+      if (ujak.length && env.onKesz) env.onKesz();
+      paintStat();
+      if (env.isTabVisible()) { paintKotegek(); paintKoltseg(); if (ujak.length) paintCel(); }
+      return;
+    }
     if (ev.tipus === 'vege') {
       all.fut = false;
       toast(`📝 Tartalomírás vége: ${fmt(ev.futKesz || 0)} kész · ${fmt(ev.futHibas || 0)} hibás${ev.ok ? ' · ' + ev.ok : ''}`, 5000);
@@ -124,8 +136,38 @@ export function createTartalomTab(env) {
   // ── statisztika-sor: 📝 ──────────────────────────────────────────────────────────────────────
   function paintStat() {
     const el = $('stat-tt'); if (!el) return;
-    if (!all || !all.fut) { el.textContent = ''; return; }
+    if (!all || !all.fut) {
+      // v1.7: a feldolgozás alatt álló kötegek száma (bezárt tartalomírásnál is)
+      el.innerHTML = all && all.kotegVar ? `📦 <b>⏳${fmt(all.kotegVar)}</b>` : '';
+      return;
+    }
+    if (all.futKotegelt) { el.innerHTML = `📦 <b>${fmt(all.futElokeszitve || 0)}</b>${all.szunet ? ' ⏸' : all.netVar ? ' 📡' : ''}`; return; }
     el.innerHTML = `📝 <b>${fmt(all.futKesz || 0)}</b>${all.szunet ? ' ⏸' : all.netVar ? ' 📡' : ''}`;
+  }
+
+  // ── v1.7: kötegek ─────────────────────────────────────────────────────────────────────────────
+  function kotegLista(a) { try { return JSON.parse((a && a.kotegek) || '[]') || []; } catch { return []; } }
+  function kotegKeszek(a) { return new Set(kotegLista(a).filter(k => k.statusz === 'feldolgozva').map(k => k.id)); }
+  const KOTEG_ALLAPOT = {
+    in_progress: k => `⏳ feldolgozás alatt${k.kesz ? ` (kész: ${fmt(k.kesz)})` : ''}`,
+    canceling: () => '✖ lemondás folyamatban',
+    ended: () => '⏳ kész – a beírás a következő ellenőrzéskor',
+    feldolgozva: k => `✅ ${fmt(k.kesz)} kész · ${fmt(k.hibas)} hibás · ${fmt(k.vissza)} vissza · ${dollar(k.mikro)}`,
+    hiba: () => '❌ hiba',
+  };
+  function paintKotegek() {
+    const box = $('tt-kotegek'); if (!box) return;
+    const l = kotegLista(all);
+    const ell = all && all.kotegEllenorizve ? `Utoljára ellenőrizve: ${esc(mikor(all.kotegEllenorizve))}` : 'Még nem volt ellenőrzés.';
+    $('tt-koteg-ell-info').textContent = l.some(k => ['in_progress', 'canceling', 'ended'].includes(k.statusz))
+      ? ell + ' · a telefon negyedóránként magától is ránéz (bezárt appnál is)' : ell;
+    box.innerHTML = l.length ? l.slice(0, 15).map(k => {
+      const fut = k.statusz === 'in_progress';
+      return `<div class="gy-row tt-hk${k.statusz === 'hiba' ? ' err' : ''}"><span class="gy-n">📦 ${esc(mikor(k.kuldve))} · ${esc(env.dbFile(k.cel))} · ${fmt(k.db)} cikk</span>` +
+        `<span class="gy-u">${fut ? '⏳' : k.statusz === 'feldolgozva' ? '✅' : ''}</span>` +
+        (fut ? `<button class="tt-hk-btn" data-kl="${esc(k.id)}" title="Lemondás">✖</button>` : '<span></span>') +
+        `<span class="gy-t">${(KOTEG_ALLAPOT[k.statusz] || (() => esc(k.statusz)))(k)}${k.uzenet ? ' · ' + esc(k.uzenet) : ''}</span></div>`;
+    }).join('') : '';
   }
 
   // ── a fül: állapot ───────────────────────────────────────────────────────────────────────────
@@ -143,16 +185,26 @@ export function createTartalomTab(env) {
       const most = typeof a.mostHelyek === 'string' ? a.mostHelyek.split('\n') : String(a.most || '').split('\n').filter(Boolean);
       const helyek = Math.max(1, Math.min(4, a.futSzal || a.szalak || 2));
       box.className = 'box ok tt-fix';
-      box.innerHTML = sor(`${fej} · ${esc(a.futCel === 'bm' ? 'bm.db' : 'hr.db')} · ${esc(a.modell || '')}`) +
-        sor(`Ez a futás: <b>${fmt(a.futKesz || 0)}</b> kész · ${fmt(a.futHibas || 0)} hibás · ${dollar(a.futMikro)} · ${esc(tartam(Date.now() - (a.kezdet || Date.now())))}`) +
-        sor(a.marad >= 0 ? `Hátra: ${fmt(a.marad)}${a.temabol ? ` (🎯 témából: ${fmt(a.temabol)})` : ''}` : 'Hátra: –') +
-        sor(ma) +
+      const hatra = a.marad >= 0 ? `Hátra: ${fmt(a.marad)}${a.temabol ? ` (🎯 témából: ${fmt(a.temabol)})` : ''}` : 'Hátra: –';
+      box.innerHTML = a.futKotegelt
+        ? sor(`${fej} · 📦 kötegelt · ${esc(env.dbFile(a.futCel || 'hr'))} · ${esc(a.modell || '')}`) +
+          sor(`Előkészítve: <b>${fmt(a.futElokeszitve || 0)}</b> · ${fmt(a.futHibas || 0)} hibás · ${esc(tartam(Date.now() - (a.kezdet || Date.now())))}`) +
+          sor(`Köteg: <b>${fmt(a.futNyitott || 0)}</b> / ${fmt(a.kotegMeret || 2000)} · elküldve: ${fmt(a.futKuldve || 0)}`) +
+          sor(`${hatra} · ma elküldve: ${fmt(a.kotegNapDb || 0)} / ${fmt(a.kotegKeret || 10000)}`)
+        : sor(`${fej} · ${esc(env.dbFile(a.futCel || 'hr'))} · ${esc(a.modell || '')}`) +
+          sor(`Ez a futás: <b>${fmt(a.futKesz || 0)}</b> kész · ${fmt(a.futHibas || 0)} hibás · ${dollar(a.futMikro)} · ${esc(tartam(Date.now() - (a.kezdet || Date.now())))}`) +
+          sor(hatra) +
+          sor(ma);
+      box.innerHTML +=
         sor(a.allapot && !/^Fut/.test(a.allapot) ? esc(a.allapot) : '') +
         Array.from({ length: helyek }, (_, i) => `<div class="tt-most tt-hely">${most[i] ? esc(most[i]) : ''}</div>`).join('');
     } else {
       let u = null; try { u = JSON.parse(a.utolso || 'null'); } catch { /* nincs */ }
       box.className = 'box' + (u && u.hiba ? ' no' : '');
-      box.innerHTML = `⏹ Nem fut · ${ma}` + (u ? `<br>Legutóbb (${esc(mikor(u.kezdet))}, ${esc(u.cel)}): ${fmt(u.kesz)} kész · ${fmt(u.hibas)} hibás · ${dollar(u.mikro)} · ${esc(tartam(u.ms))}<br>${esc(u.ok || '')}` : '');
+      const kt = a.kotegelt ? `<br>📦 Kötegelt mód · ma elküldve: ${fmt(a.kotegNapDb || 0)} / ${fmt(a.kotegKeret || 10000)}${a.kotegVar ? ` · ⏳ ${fmt(a.kotegVar)} köteg feldolgozás alatt` : ''}` : '';
+      box.innerHTML = `⏹ Nem fut · ${ma}` + kt + (u ? `<br>Legutóbb (${esc(mikor(u.kezdet))}, ${esc(u.cel)}): ` +
+        (u.koteg ? `📦 ${fmt(u.kuldve)} cikk kötegben (${fmt(u.kotegSzam)} köteg) · ${fmt(u.hibas)} hibás` : `${fmt(u.kesz)} kész · ${fmt(u.hibas)} hibás · ${dollar(u.mikro)}`) +
+        ` · ${esc(tartam(u.ms))}<br>${esc(u.ok || '')}` : '');
     }
     $('tt-start').style.display = a.fut ? 'none' : '';
     $('tt-futgombok').style.display = a.fut ? '' : 'none';
@@ -214,12 +266,18 @@ export function createTartalomTab(env) {
     $('tt-ar-be').value = a.arBe != null ? String(+Number(a.arBe).toFixed(4)).replace('.', ',') : '';
     $('tt-ar-ki').value = a.arKi != null ? String(+Number(a.arKi).toFixed(4)).replace('.', ',') : '';
     $('tt-keret').value = a.napiKeret || 3000;
+    $('tt-koteg').checked = !!a.kotegelt;
+    $('tt-koteg-beall').style.display = a.kotegelt ? '' : 'none';
+    $('tt-kmeret').value = a.kotegMeret || 2000;
+    $('tt-kkeret').value = a.kotegKeret || 10000;
+    $('tt-koteg-figy').style.display = a.kotegelt && ai !== 'claude' ? '' : 'none';
     $('tt-szal').value = a.szalak || 2;
     $('tt-korlat').value = a.szovegKorlat || 8000;
     if (document.activeElement !== $('tt-temak')) $('tt-temak').value = a.temak || '';
     const cel = a.cel || 'hr';
     $('tt-cel-hr').classList.toggle('on', cel === 'hr');
     $('tt-cel-bm').classList.toggle('on', cel === 'bm');
+    $('tt-cel-hb').classList.toggle('on', cel === 'hb');
     $('tt-futas-info').style.display = a.fut ? '' : 'none';
   }
 
@@ -232,11 +290,13 @@ export function createTartalomTab(env) {
     try {
       const r = (await env.q(cel, `SELECT SUM(CASE WHEN ${FELTETEL[cel]} THEN 1 ELSE 0 END), ` +
         `SUM(CASE WHEN ${FELTETEL[cel]} AND COALESCE(decision, '') = '' THEN 1 ELSE 0 END), ` +
-        "SUM(CASE WHEN ai_status = 'OK' THEN 1 ELSE 0 END), SUM(CASE WHEN ai_status LIKE 'HIBA%' THEN 1 ELSE 0 END), COUNT(*) FROM bookmarks"))[0] || [];
-      szamlalo = { hatra: +r[0] || 0, eldontetlen: +r[1] || 0, ok: +r[2] || 0, hibas: +r[3] || 0, osszes: +r[4] || 0 };
+        "SUM(CASE WHEN ai_status = 'OK' THEN 1 ELSE 0 END), SUM(CASE WHEN ai_status LIKE 'HIBA%' THEN 1 ELSE 0 END), COUNT(*), " +
+        "SUM(CASE WHEN ai_status LIKE 'KÖTEG%' THEN 1 ELSE 0 END) FROM bookmarks"))[0] || [];
+      szamlalo = { hatra: +r[0] || 0, eldontetlen: +r[1] || 0, ok: +r[2] || 0, hibas: +r[3] || 0, osszes: +r[4] || 0, kotegben: +r[5] || 0 };
+      const napi = all && all.kotegelt ? all.kotegKeret || 10000 : all && all.napiKeret;
       box.innerHTML = `Feldolgozandó: <b>${fmt(szamlalo.hatra)}</b> (ebből eldöntetlen: ${fmt(szamlalo.eldontetlen)})<br>` +
-        `Kész: ${fmt(szamlalo.ok)} · hibás: ${fmt(szamlalo.hibas)} · összes cikk: ${fmt(szamlalo.osszes)}` +
-        (szamlalo.hatra && all && all.napiKeret ? `<br>A napi ${fmt(all.napiKeret)} cikkes kerettel kb. ${fmt(Math.ceil(szamlalo.hatra / all.napiKeret))} nap` : '');
+        `Kész: ${fmt(szamlalo.ok)} · hibás: ${fmt(szamlalo.hibas)}${szamlalo.kotegben ? ` · 📦 kötegben: ${fmt(szamlalo.kotegben)}` : ''} · összes cikk: ${fmt(szamlalo.osszes)}` +
+        (szamlalo.hatra && napi ? `<br>A napi ${fmt(napi)} cikkes ${all.kotegelt ? 'kötegelt ' : ''}kerettel kb. ${fmt(Math.ceil(szamlalo.hatra / napi))} nap` : '');
       $('tt-hibas').disabled = !szamlalo.hibas;
       $('tt-hibas').textContent = szamlalo.hibas ? `↻ Az összes (${fmt(szamlalo.hibas)}) hibás cikk vissza a sorba` : '↻ Nincs hibás cikk';
       await paintHibak(cel);
@@ -260,7 +320,7 @@ export function createTartalomTab(env) {
     if (nincsNativ()) { paintFutas(); return; }
     await beallit({});                      // az útvonalak (a ⚙️ 📂 Fájlok szerint)
     await frissitAllapot();
-    paintAi(); paintFutas(); paintKoltseg(); paintElozmeny();
+    paintAi(); paintFutas(); paintKoltseg(); paintElozmeny(); paintKotegek();
     await paintCel();
   }
 
@@ -312,7 +372,9 @@ export function createTartalomTab(env) {
     toast(`💲 ${m}: ${String(be).replace('.', ',')} / ${String(ki).replace('.', ',')} $ / 1M token${all && all.fut ? ' (a következő indítástól)' : ''}`, 3000);
   };
   // −/+ léptetők (data-tt="mező:lépés"), a beírt érték a ✔ gombbal
-  const LEPTETO = { keret: ['tt-keret', 1, 100000, 'napiKeret'], szal: ['tt-szal', 1, 4, 'szalak'], korlat: ['tt-korlat', 1000, 50000, 'szovegKorlat'] };
+  const LEPTETO = { keret: ['tt-keret', 1, 100000, 'napiKeret'], szal: ['tt-szal', 1, 4, 'szalak'], korlat: ['tt-korlat', 1000, 50000, 'szovegKorlat'],
+    kmeret: ['tt-kmeret', 100, 20000, 'kotegMeret'], kkeret: ['tt-kkeret', 100, 200000, 'kotegKeret'] };
+  const LEPTETO_NEV = { napiKeret: 'Napi keret', szalak: 'Párhuzamos szálak', szovegKorlat: 'Szövegkorlát', kotegMeret: 'Köteg mérete', kotegKeret: 'Kötegelt napi keret' };
   document.querySelectorAll('[data-tt]').forEach(btn => btn.addEventListener('click', () => {
     const [mezo, lepes] = btn.dataset.tt.split(':');
     const [id, a, b] = LEPTETO[mezo];
@@ -325,14 +387,14 @@ export function createTartalomTab(env) {
     if (v == null) { toast(`⚠️ ${fmt(a)} és ${fmt(b)} közötti egész számot írj`, 3000); paintAi(); return; }
     await beallit({ [kulcs]: v }); paintAi(); paintCel();
     const elo = kulcs === 'szalak' && all && all.fut ? ' (a következő indítástól)' : '';
-    toast(`✔ ${kulcs === 'napiKeret' ? 'Napi keret' : kulcs === 'szalak' ? 'Párhuzamos szálak' : 'Szövegkorlát'}: ${fmt(v)}${elo}`, 2500);
+    toast(`✔ ${LEPTETO_NEV[kulcs]}: ${fmt(v)}${elo}`, 2500);
   }));
   $('tt-temak-apply').onclick = async () => {
     await beallit({ temak: $('tt-temak').value.trim() });
     paintAi();
     toast($('tt-temak').value.trim() ? `🎯 Témák mentve${all && all.fut ? ' – a futó sor is átrendeződik' : ''}` : '🎯 Témák törölve – véletlen sorrend', 3000);
   };
-  for (const cel of ['hr', 'bm']) {
+  for (const cel of ['hr', 'bm', 'hb']) {
     $('tt-cel-' + cel).onclick = async () => {
       await beallit({ cel });
       paintAi(); await paintCel();
@@ -348,10 +410,12 @@ export function createTartalomTab(env) {
     const a = await beallit({});
     if (!a) return;
     if (!(a.kulcsok || {})[a.ai]) { toast(`🔑 Előbb mentsd el a ${AI_NEV[a.ai]}-kulcsot`, 3500); return; }
+    if (a.kotegelt && a.ai !== 'claude') { toast('📦 A kötegelt mód csak Claude-dal működik – válaszd a Claude-ot, vagy kapcsold ki', 4000); return; }
     await ertesitesKell();
     try {
       await NATIVE.tartalomIndit();
-      toast(`📝 Tartalomírás indul: ${env.dbFile(a.cel)} · ${a.modell}`, 3000);
+      toast(a.kotegelt ? `📦 Kötegelt előkészítés indul: ${env.dbFile(a.cel)} · ${a.modell} · ${fmt(a.kotegMeret || 2000)} cikk / köteg`
+        : `📝 Tartalomírás indul: ${env.dbFile(a.cel)} · ${a.modell}`, 3000);
       setTimeout(() => frissitAllapot().then(paintFutas), 1500);
     } catch (e) { toast('⚠️ ' + errText(e), 4500); }
   };
@@ -419,9 +483,35 @@ export function createTartalomTab(env) {
     } catch (e) { toast('❌ ' + errText(e), 4000); }
   });
 
+  // ── v1.7: 📦 kötegelt mód ────────────────────────────────────────────────────────────────────
+  $('tt-koteg').onchange = async () => {
+    const be = $('tt-koteg').checked;
+    await beallit({ kotegelt: be });
+    paintAi(); paintFutas(); await paintCel();
+    toast(be ? ((all && all.ai) === 'claude' ? '📦 Kötegelt mód: be – fél ár, az eredmény általában 1 órán belül jön'
+      : '📦 Kötegelt mód: be – de csak Claude-dal működik, válaszd a Claude-ot') : '📦 Kötegelt mód: ki', 3500);
+  };
+  $('tt-koteg-ell').onclick = async () => {
+    const btn = $('tt-koteg-ell');
+    btn.disabled = true; btn.textContent = '⏳ Ellenőrzés…';
+    try {
+      const r = await NATIVE.kotegEllenoriz();
+      all = r; paintKotegek(); paintKoltseg(); paintStat();
+      if (r && r.lezart) await paintCel();
+      toast(r && r.lezart ? `📦 ${fmt(r.lezart)} köteg kész – az eredmény beírva` : '📦 Nincs új kész köteg', 3000);
+    } catch (e) { toast('⚠️ ' + errText(e), 4000); }
+    btn.disabled = false; btn.textContent = '↻ Kötegek ellenőrzése most';
+  };
+  $('tt-kotegek').addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('[data-kl]'); if (!btn) return;
+    if (!confirm('Lemondod ezt a köteget? A már elkészült cikkek eredménye megmarad, a többi visszakerül a sorba.')) return;
+    try { all = await NATIVE.kotegLemond({ id: btn.dataset.kl }); paintKotegek(); toast('✖ Lemondva – a kész cikkek a következő ellenőrzéskor kerülnek be', 3500); }
+    catch (e) { toast('⚠️ ' + errText(e), 4000); }
+  });
+
   const statEl = $('stat-tt');
   if (statEl) statEl.addEventListener('click', () => env.openTab('tartalom'));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) frissitAllapot().then(() => { if (env.isTabVisible()) { paintFutas(); paintKoltseg(); } }); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) frissitAllapot().then(() => { if (env.isTabVisible()) { paintFutas(); paintKoltseg(); paintKotegek(); } }); });
 
   return { refresh, frissitAllapot, paintStat };
 }

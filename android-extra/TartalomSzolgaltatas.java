@@ -77,12 +77,20 @@ public class TartalomSzolgaltatas extends Service {
     /** Csak a gépi teszthez: hamis hálózat (a valódi helyett). */
     static Tartalom.Halozat tesztHalozat;
 
-    /** hr.db: még nincs AI-állapota · bm.db: nincs összefoglalója és nem hibás. */
+    /**
+     * hr.db: még nincs AI-állapota · bm.db / hb.db: nincs összefoglalója, nem hibás és nincs kötegben.
+     * (v1.7: a kötegbe küldött cikkek „KÖTEG: …” állapotot kapnak, amíg az eredmény meg nem jön.)
+     */
     static final String HR_FELT = "(ai_status = '' OR ai_status IS NULL) AND COALESCE(url, '') <> ''";
-    static final String BM_FELT = "TRIM(COALESCE(note, '')) = '' AND COALESCE(ai_status, '') NOT LIKE 'HIBA%' AND COALESCE(url, '') <> ''";
+    static final String BM_FELT = "TRIM(COALESCE(note, '')) = '' AND COALESCE(ai_status, '') NOT LIKE 'HIBA%' "
+            + "AND COALESCE(ai_status, '') NOT LIKE 'KÖTEG%' AND COALESCE(url, '') <> ''";
 
     static String feltetel(String cel) {
-        return "bm".equals(cel) ? BM_FELT : HR_FELT;
+        return "hr".equals(cel) ? HR_FELT : BM_FELT;
+    }
+
+    static String celFajlNev(String cel) {
+        return "bm".equals(cel) ? "bm.db" : "hb".equals(cel) ? "hb.db" : "hr.db";
     }
 
     static volatile Motor motor;
@@ -153,6 +161,8 @@ public class TartalomSzolgaltatas extends Service {
         static long osszBe;
         static long osszKi;
         static long osszMikro;
+        static String kotegNap = "";         // v1.7: a kötegbe ma elküldött cikkek (a kötegelt napi kerethez)
+        static long kotegNapDb;
         static boolean betoltve;
 
         static synchronized void betolt(SharedPreferences sp) {
@@ -170,6 +180,8 @@ public class TartalomSzolgaltatas extends Service {
             osszBe = sp.getLong("osszBe", 0);
             osszKi = sp.getLong("osszKi", 0);
             osszMikro = sp.getLong("osszMikro", 0);
+            kotegNap = sp.getString("kotegNap", "");
+            kotegNapDb = sp.getLong("kotegNapDb", 0);
             betoltve = true;
             napEllenoriz();
         }
@@ -185,6 +197,34 @@ public class TartalomSzolgaltatas extends Service {
                 napKi = 0;
                 napMikro = 0;
             }
+            if (!ma.equals(kotegNap)) {
+                kotegNap = ma;
+                kotegNapDb = 0;
+            }
+        }
+
+        /** v1.7: a kötegbe elküldött cikkek (a kötegelt napi kerethez). */
+        static synchronized void kotegKuldve(long db) {
+            napEllenoriz();
+            kotegNapDb += db;
+        }
+
+        static synchronized long kotegNapDb() {
+            napEllenoriz();
+            return kotegNapDb;
+        }
+
+        /** v1.7: a kötegek eredménye és a kötegelt előkészítés hibái: költség és összesen – a napi (sima) keretbe nem számít. */
+        static synchronized void kotegbol(long db, long hibas, long be, long ki, long mikro) {
+            napEllenoriz();
+            napBe += be;
+            napKi += ki;
+            napMikro += mikro;
+            osszDb += db;
+            osszHibas += hibas;
+            osszBe += be;
+            osszKi += ki;
+            osszMikro += mikro;
         }
 
         static synchronized void hozzaad(int db, int hibas, long be, long ki, long mikro) {
@@ -210,7 +250,8 @@ public class TartalomSzolgaltatas extends Service {
             sp.edit().putString("nap", nap).putLong("napDb", napDb).putLong("napHibas", napHibas)
                     .putLong("napBe", napBe).putLong("napKi", napKi).putLong("napMikro", napMikro)
                     .putLong("osszDb", osszDb).putLong("osszHibas", osszHibas).putLong("osszBe", osszBe)
-                    .putLong("osszKi", osszKi).putLong("osszMikro", osszMikro).apply();
+                    .putLong("osszKi", osszKi).putLong("osszMikro", osszMikro)
+                    .putString("kotegNap", kotegNap).putLong("kotegNapDb", kotegNapDb).apply();
         }
 
         static synchronized void ide(JSObject r) {
@@ -226,6 +267,7 @@ public class TartalomSzolgaltatas extends Service {
             r.put("osszBe", osszBe);
             r.put("osszKi", osszKi);
             r.put("osszMikro", osszMikro);
+            r.put("kotegNapDb", kotegNapDb);
         }
     }
 
@@ -272,6 +314,17 @@ public class TartalomSzolgaltatas extends Service {
         r.put("naplo", sp.getString("naplo", "[]"));
         r.put("utolso", sp.getString("utolso", ""));
         r.put("elozmeny", sp.getString("elozmeny", "[]"));
+        // v1.7: kötegelt mód
+        r.put("kotegelt", sp.getBoolean("kotegelt", false));
+        r.put("kotegMeret", sp.getInt("kotegMeret", 2000));
+        r.put("kotegKeret", sp.getInt("kotegKeret", 10000));
+        r.put("futKotegelt", fut && m.kotegelt);
+        r.put("futElokeszitve", fut ? m.futElokeszitve : 0);
+        r.put("futKuldve", fut ? m.futKuldve : 0);
+        r.put("futNyitott", fut && m.nyitott != null ? m.nyitott.meret() : 0);
+        r.put("kotegek", KotegWorker.kotegekJson(sp));
+        r.put("kotegVar", KotegWorker.folyamatban(sp));
+        r.put("kotegEllenorizve", sp.getLong("kotegEllenorizve", 0));
         Stat.ide(r);
         return r;
     }
@@ -375,6 +428,11 @@ public class TartalomSzolgaltatas extends Service {
     }
 
     static void vegeErtesites(Context ctx, String cim, String szoveg) {
+        vegeErtesites(ctx, cim, szoveg, ERT_VEGE);
+    }
+
+    /** v1.7: más azonosítóval is (a kész köteg értesítése ne írja felül a futás végéét). */
+    static void vegeErtesites(Context ctx, String cim, String szoveg, int ertId) {
         try {
             csatorna(ctx);
             NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CSATORNA)
@@ -387,7 +445,7 @@ public class TartalomSzolgaltatas extends Service {
             if (p != null) {
                 b.setContentIntent(p);
             }
-            NotificationManagerCompat.from(ctx).notify(ERT_VEGE, b.build());
+            NotificationManagerCompat.from(ctx).notify(ertId, b.build());
         } catch (SecurityException ignored) {
             // nincs értesítési engedély
         }
@@ -464,7 +522,7 @@ public class TartalomSzolgaltatas extends Service {
     }
 
     static String dbPath(SharedPreferences sp, String cel) {
-        return sp.getString("bm".equals(cel) ? "bmPath" : "hrPath", "");
+        return sp.getString("bm".equals(cel) ? "bmPath" : "hb".equals(cel) ? "hbPath" : "hrPath", "");
     }
 
     static void pragma(SQLiteDatabase db, String sql) {
@@ -482,7 +540,7 @@ public class TartalomSzolgaltatas extends Service {
     // ══════════════════════════════════════════════════════════════════════════
 
     static final class Eredm {
-        final String tipus;          // ok | vegleges | ai | leallo | net | kihagy | veg
+        final String tipus;          // ok | vegleges | ai | leallo | net | kihagy | veg | elokeszitve (v1.7)
         final long id;
         final String cim;
         final Tartalom.Eredmeny e;
@@ -491,6 +549,7 @@ public class TartalomSzolgaltatas extends Service {
         final long ki;
         String url = "";
         String forras = "";
+        Tartalom.Elokeszitett el;    // v1.7: kötegelt mód
 
         Eredm(String tipus, long id, String cim, Tartalom.Eredmeny e, String uzenet, long be, long ki) {
             this.tipus = tipus;
@@ -541,6 +600,13 @@ public class TartalomSzolgaltatas extends Service {
         final ArrayDeque<Map<String, Object>> naplo = new ArrayDeque<>();
         PowerManager.WakeLock zar;
         java.io.File naploMappa;
+        // v1.7: kötegelt mód (Claude Message Batches – fél ár)
+        boolean kotegelt;
+        Koteg.Nyitott nyitott;
+        volatile int futElokeszitve;
+        volatile int futKuldve;
+        int kotegSzam;
+        boolean kuldesHiba;
 
         /** v1.6.2: Naplok/tartalom_ÉÉÉÉ-HH.txt (a futás eleje és vége, a hibás cikkek). */
         void fajlba(String... sorok) {
@@ -609,6 +675,15 @@ public class TartalomSzolgaltatas extends Service {
 
         /** A munkás akkor vehet új cikket, ha a mai keretbe még belefér (a folyamatban lévőkkel együtt). */
         synchronized boolean kerhet() {
+            if (kotegelt) {
+                // v1.7: kötegelt napi keret = a ma elküldött + a gyűlő köteg + a most előkészítés alatt lévők
+                int kk = Math.max(1, sp.getInt("kotegKeret", 10000));
+                if (Stat.kotegNapDb() + nyitott.meret() + folyamatban.get() >= kk) {
+                    return false;
+                }
+                folyamatban.incrementAndGet();
+                return true;
+            }
             int keret = Math.max(1, sp.getInt("napiKeret", 3000));
             if (Stat.napDb() + folyamatban.get() >= keret) {
                 return false;
@@ -643,7 +718,17 @@ public class TartalomSzolgaltatas extends Service {
                 if (path.isEmpty() || !new File(path).isFile()) {
                     throw new IllegalStateException("Nincs meg az adatbázis: " + path);
                 }
-                if (Stat.napDb() >= sp.getInt("napiKeret", 3000)) {
+                kotegelt = sp.getBoolean("kotegelt", false);
+                if (kotegelt && !"claude".equals(b.ai)) {
+                    throw new IllegalStateException("A kötegelt mód csak Claude-dal működik – válaszd a Claude-ot, vagy kapcsold ki a kötegelt módot");
+                }
+                if (kotegelt) {
+                    if (Stat.kotegNapDb() >= sp.getInt("kotegKeret", 10000)) {
+                        okVege = "A mai kötegelt keret (" + sp.getInt("kotegKeret", 10000) + " cikk) már elfogyott";
+                        return;
+                    }
+                    nyitott = new Koteg.Nyitott(KotegWorker.mappa(srv));
+                } else if (Stat.napDb() >= sp.getInt("napiKeret", 3000)) {
                     okVege = "A mai keret (" + sp.getInt("napiKeret", 3000) + " cikk) már elfogyott";
                     return;
                 }
@@ -659,9 +744,16 @@ public class TartalomSzolgaltatas extends Service {
                     return;
                 }
                 naploMappa = NaploFajl.mappa(path);
-                fajlba("==== " + NaploFajl.ido(t0, "yyyy-MM-dd HH:mm:ss") + " · INDUL · " + celFajl() + " · " + b.ai + " / " + b.modell
-                        + " · " + Math.max(1, Math.min(4, sp.getInt("szalak", 2))) + " szál · napi keret " + NaploFajl.db(sp.getInt("napiKeret", 3000))
-                        + " (ma eddig " + NaploFajl.db(Stat.napDb()) + ") · sor: " + NaploFajl.db(sor.marad()) + " cikk ====");
+                if (kotegelt) {
+                    fajlba("==== " + NaploFajl.ido(t0, "yyyy-MM-dd HH:mm:ss") + " · INDUL (📦 KÖTEGELT) · " + celFajl() + " · " + b.ai + " / " + b.modell
+                            + " · " + Math.max(1, Math.min(4, sp.getInt("szalak", 2))) + " szál · köteg " + NaploFajl.db(sp.getInt("kotegMeret", 2000))
+                            + " cikk · kötegelt napi keret " + NaploFajl.db(sp.getInt("kotegKeret", 10000))
+                            + " (ma eddig " + NaploFajl.db(Stat.kotegNapDb()) + ") · sor: " + NaploFajl.db(sor.marad()) + " cikk ====");
+                } else {
+                    fajlba("==== " + NaploFajl.ido(t0, "yyyy-MM-dd HH:mm:ss") + " · INDUL · " + celFajl() + " · " + b.ai + " / " + b.modell
+                            + " · " + Math.max(1, Math.min(4, sp.getInt("szalak", 2))) + " szál · napi keret " + NaploFajl.db(sp.getInt("napiKeret", 3000))
+                            + " (ma eddig " + NaploFajl.db(Stat.napDb()) + ") · sor: " + NaploFajl.db(sor.marad()) + " cikk ====");
+                }
                 int n = Math.max(1, Math.min(4, sp.getInt("szalak", 2)));
                 most = new String[n];
                 for (int i = 0; i < n; i++) {
@@ -696,6 +788,21 @@ public class TartalomSzolgaltatas extends Service {
                         kezel(r);
                     } catch (Exception ignored) {
                         // a fájl közben eltűnt: nem végzetes
+                    }
+                }
+                // v1.7: a gyűlő (nem teljes) köteg is elmegy – az előkészítés ne vesszen kárba
+                if (kotegelt && nyitott != null && db != null) {
+                    try {
+                        if (nyitott.meret() > 0 && !kuldesHiba) {
+                            kuld();
+                        } else {
+                            nyitott.eldob();
+                        }
+                    } catch (Throwable e) {
+                        nyitott.eldob();
+                        if (okVege.isEmpty() || okVege.startsWith("⏹")) {
+                            okVege = "❌ A köteg nem ment el: " + hibaSzoveg(e);
+                        }
                     }
                 }
                 if (db != null) {
@@ -883,6 +990,23 @@ public class TartalomSzolgaltatas extends Service {
                     naploIr("✅", r.cim, r.e.kategoria);
                     break;
                 }
+                case "elokeszitve": {                           // v1.7: kötegelt mód – a kérés a gyűlő kötegbe
+                    Koteg.Kontextus k = new Koteg.Kontextus();
+                    k.id = r.id;
+                    k.htmlCim = r.el.htmlCim;
+                    k.datum = r.el.datum;
+                    k.cim = r.cim;
+                    k.url = r.url;
+                    k.forras = r.forras;
+                    nyitott.hozzaad(Koteg.keres(Koteg.customId(cel, r.id), b, r.el.prompt, !KotegWorker.extraNelkul(sp, b.modell)), k);
+                    folyamatban.decrementAndGet();
+                    futElokeszitve++;
+                    naploIr("📦", r.cim, "előkészítve – köteg: " + nyitott.meret() + " / " + Math.max(1, sp.getInt("kotegMeret", 2000)));
+                    if (nyitott.meret() >= Math.max(1, sp.getInt("kotegMeret", 2000))) {
+                        kuld();
+                    }
+                    break;
+                }
                 case "vegleges": {
                     long mikro = Tartalom.koltsegMikro(r.be, r.ki, arBe, arKi);
                     String st = ("HIBA: " + r.uzenet);
@@ -892,7 +1016,11 @@ public class TartalomSzolgaltatas extends Service {
                     futBe += r.be;
                     futKi += r.ki;
                     futMikro += mikro;
-                    Stat.hozzaad(1, 1, r.be, r.ki, mikro);
+                    if (kotegelt) {
+                        Stat.kotegbol(1, 1, r.be, r.ki, mikro);  // v1.7: a sima napi keretbe nem számít
+                    } else {
+                        Stat.hozzaad(1, 1, r.be, r.ki, mikro);
+                    }
                     naploIr("❌", r.cim, r.uzenet);
                     fajlba(NaploFajl.ido(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss") + " | ❌ HIBA | " + NaploFajl.mezo(r.uzenet)
                             + " | " + NaploFajl.mezo(r.forras) + " | " + NaploFajl.mezo(r.cim) + " | " + r.url);
@@ -926,6 +1054,92 @@ public class TartalomSzolgaltatas extends Service {
                     break;
                 default:                                        // kihagy
                     folyamatban.decrementAndGet();
+            }
+        }
+
+        /**
+         * v1.7: a gyűlő köteg elküldése a Claude-nak; siker esetén a cikkek „KÖTEG: …” jelölést kapnak (így nem kerülnek
+         * újra sorra), a köteg bekerül a listába, és a KotegWorker negyedóránként ránéz. Ha nem megy el (4 próba),
+         * a futás leáll; a cikkek jelöletlenek maradnak, a következő futás újra előkészíti őket.
+         */
+        void kuld() throws Exception {
+            int n = nyitott.meret();
+            if (n == 0) {
+                return;
+            }
+            String elozo = allapotSzoveg();
+            allapot("📦 Köteg küldése (" + n + " cikk)…");
+            jelez(true);
+            java.io.File torzs = nyitott.torzs();
+            Koteg.Info info = null;
+            String hibaUz = "";
+            for (int prob = 0; prob < 4 && info == null; prob++) {
+                if (prob > 0) {
+                    Tartalom.alszik(30000L * prob, null);      // leállításkor is elküldi (ne vesszen el az előkészítés)
+                }
+                try {
+                    info = Koteg.letrehoz(h, b.kulcs, torzs);
+                } catch (Tartalom.LealloHiba e) {
+                    hibaUz = e.getMessage();
+                    break;
+                } catch (Tartalom.AIHiba | Tartalom.NincsNet e) {
+                    hibaUz = e.getMessage();
+                }
+            }
+            if (info == null) {
+                kuldesHiba = true;
+                nyitott.eldob();
+                hibaval = true;
+                fajlba(NaploFajl.ido(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss") + " | ⛔ A KÖTEG NEM MENT EL | "
+                        + NaploFajl.mezo(hibaUz) + " | " + n + " cikk (jelöletlenek maradnak, a következő futás újra előkészíti őket)");
+                leallit("⛔ A köteg nem ment el: " + hibaUz);
+                return;
+            }
+            List<Long> idk = nyitott.idLista();
+            jelolKoteg(idk, "KÖTEG: " + info.id);
+            nyitott.elkuldve(info.id);
+            KotegWorker.ujKoteg(srv, info, cel, path, b.modell, arBe, arKi, n);
+            Stat.kotegKuldve(n);
+            futKuldve += n;
+            kotegSzam++;
+            naploIr("📦", "Köteg elküldve: " + n + " cikk", info.id);
+            fajlba(NaploFajl.ido(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss") + " | 📦 KÖTEG ELKÜLDVE | " + info.id + " | "
+                    + NaploFajl.db(n) + " cikk | " + celFajl() + " | ma eddig " + NaploFajl.db(Stat.kotegNapDb()) + " / "
+                    + NaploFajl.db(sp.getInt("kotegKeret", 10000)));
+            allapot(elozo);
+            jelez(true);
+        }
+
+        /** v1.7: a kötegbe küldött cikkek jelölése egy tranzakcióban (zárolásnál újrapróbálja). */
+        void jelolKoteg(List<Long> idk, String status) throws Exception {
+            String ido = Gyujto.most("yyyy-MM-dd HH:mm:ss");
+            for (int prob = 0; ; prob++) {
+                try {
+                    db.beginTransaction();
+                    try {
+                        SQLiteStatement st = db.compileStatement("UPDATE bookmarks SET ai_status = ?, ai_date = ? WHERE id = ?");
+                        try {
+                            for (long id : idk) {
+                                st.clearBindings();
+                                st.bindString(1, status);
+                                st.bindString(2, ido);
+                                st.bindLong(3, id);
+                                st.executeUpdateDelete();
+                            }
+                        } finally {
+                            st.close();
+                        }
+                        db.setTransactionSuccessful();
+                    } finally {
+                        db.endTransaction();
+                    }
+                    return;
+                } catch (SQLiteDatabaseLockedException x) {
+                    if (prob >= 7) {
+                        throw x;
+                    }
+                    Thread.sleep(2000);
+                }
             }
         }
 
@@ -1013,17 +1227,22 @@ public class TartalomSzolgaltatas extends Service {
         }
 
         String celFajl() {
-            return "bm".equals(cel) ? "bm.db" : "hr.db";
+            return celFajlNev(cel);
         }
 
         /** Állapot mentése, értesítés frissítése, jelzés az appnak (legfeljebb 2 mp-enként hívódik). */
         void jelez(boolean mindenkepp) {
             Stat.ment(sp);
             sp.edit().putString("naplo", naploJson()).apply();
-            String cim = "📝 Tartalomírás · " + celFajl() + (szunetel ? " · ⏸ szünet" : netVar ? " · 📡 nincs net" : "");
-            String szoveg = futKesz + " kész · " + futHibas + " hibás · ma " + Stat.napDb() + "/" + sp.getInt("napiKeret", 3000)
-                    + " · " + dollar(futMikro)
-                    + (sor != null ? " · hátra " + sor.marad() : "");
+            String cim = (kotegelt ? "📦 Kötegelt tartalomírás · " : "📝 Tartalomírás · ") + celFajl()
+                    + (szunetel ? " · ⏸ szünet" : netVar ? " · 📡 nincs net" : "");
+            String szoveg = kotegelt
+                    ? futElokeszitve + " előkészítve · " + futHibas + " hibás · köteg " + (nyitott == null ? 0 : nyitott.meret()) + "/"
+                        + sp.getInt("kotegMeret", 2000) + " · ma elküldve " + Stat.kotegNapDb() + "/" + sp.getInt("kotegKeret", 10000)
+                        + (sor != null ? " · hátra " + sor.marad() : "")
+                    : futKesz + " kész · " + futHibas + " hibás · ma " + Stat.napDb() + "/" + sp.getInt("napiKeret", 3000)
+                        + " · " + dollar(futMikro)
+                        + (sor != null ? " · hátra " + sor.marad() : "");
             String m = mostSzoveg();
             if (!m.isEmpty()) {
                 szoveg += "\n" + m.replace('\n', ' ');
@@ -1039,7 +1258,11 @@ public class TartalomSzolgaltatas extends Service {
         void lezar() {
             long veg = System.currentTimeMillis();
             if (okVege.isEmpty()) {
-                if (sor != null && sor.marad() == 0) {
+                if (kotegelt && sor != null && sor.marad() == 0) {
+                    okVege = "📦 Minden cikk kötegben (" + futKuldve + " cikk, " + kotegSzam + " köteg) – az eredmény általában 1 órán belül jön";
+                } else if (kotegelt && Stat.kotegNapDb() >= sp.getInt("kotegKeret", 10000)) {
+                    okVege = "📅 Elérte a kötegelt napi keretet (" + sp.getInt("kotegKeret", 10000) + " cikk) – " + kotegSzam + " köteg elküldve";
+                } else if (sor != null && sor.marad() == 0) {
                     okVege = "✅ Minden cikk elkészült";
                 } else if (Stat.napDb() >= sp.getInt("napiKeret", 3000)) {
                     okVege = "📅 Elérte a napi keretet (" + sp.getInt("napiKeret", 3000) + " cikk)";
@@ -1061,6 +1284,12 @@ public class TartalomSzolgaltatas extends Service {
             s.put("mikro", futMikro);
             s.put("ok", okVege);
             s.put("hiba", hibaval);
+            if (kotegelt) {
+                s.put("koteg", true);
+                s.put("elokeszitve", futElokeszitve);
+                s.put("kuldve", futKuldve);
+                s.put("kotegSzam", kotegSzam);
+            }
             String utolso = Tartalom.Json.ir(s);
             List<Object> el = new ArrayList<>();
             el.add(s);
@@ -1077,15 +1306,18 @@ public class TartalomSzolgaltatas extends Service {
             } catch (Exception ignored) {
                 // hibás előzmény: újrakezdi
             }
-            naploIr("🏁", okVege, futKesz + " kész · " + futHibas + " hibás · " + dollar(futMikro));
-            fajlba("==== " + NaploFajl.ido(veg, "yyyy-MM-dd HH:mm:ss") + " · VÉGE · " + celFajl() + " · " + NaploFajl.db(futKesz) + " kész · "
+            naploIr("🏁", okVege, kotegelt ? futKuldve + " kötegben · " + futHibas + " hibás"
+                    : futKesz + " kész · " + futHibas + " hibás · " + dollar(futMikro));
+            fajlba("==== " + NaploFajl.ido(veg, "yyyy-MM-dd HH:mm:ss") + " · VÉGE · " + celFajl()
+                    + (kotegelt ? " · 📦 " + NaploFajl.db(futKuldve) + " cikk kötegben (" + kotegSzam + " köteg)" : "") + " · " + NaploFajl.db(futKesz) + " kész · "
                     + NaploFajl.db(futHibas) + " hibás · " + dollar(futMikro) + " · " + NaploFajl.db(futBe) + " / " + NaploFajl.db(futKi) + " token · "
                     + tartam(veg - t0) + " · " + okVege + " ====", "");
             Stat.ment(sp);
             sp.edit().putBoolean("fut", false).putString("utolso", utolso)
                     .putString("elozmeny", Tartalom.Json.ir(el)).putString("naplo", naploJson()).apply();
-            vegeErtesites(srv, "📝 Tartalomírás vége · " + celFajl(),
-                    futKesz + " kész · " + futHibas + " hibás · " + tartam(veg - t0) + " · " + dollar(futMikro) + "\n" + okVege);
+            vegeErtesites(srv, (kotegelt ? "📦 Kötegelt előkészítés vége · " : "📝 Tartalomírás vége · ") + celFajl(),
+                    (kotegelt ? futKuldve + " cikk kötegben · " + futHibas + " hibás · " + tartam(veg - t0)
+                              : futKesz + " kész · " + futHibas + " hibás · " + tartam(veg - t0) + " · " + dollar(futMikro)) + "\n" + okVege);
             try {
                 if (Build.VERSION.SDK_INT >= 24) {
                     srv.stopForeground(Service.STOP_FOREGROUND_REMOVE);
@@ -1164,6 +1396,10 @@ public class TartalomSzolgaltatas extends Service {
                     c.close();
                 }
                 most[n] = (forras.isEmpty() ? Gyujto.domain(url) : forras) + ": " + (cim.length() > 90 ? cim.substring(0, 90) + "…" : cim);
+                if (kotegelt) {
+                    elokeszit(id, url, cim, forras);
+                    return;
+                }
                 try {
                     Tartalom.Eredmeny e = Tartalom.feldolgoz(b, h, url, cim, forras, cmap, Motor.this::leallitva);
                     eredmenyek.add(new Eredm("ok", id, cim, e, "", e.tokenBe, e.tokenKi).hol(url, forras));
@@ -1184,6 +1420,29 @@ public class TartalomSzolgaltatas extends Service {
                     eredmenyek.add(new Eredm("vegleges", id, cim, null, "feldolgozási hiba: " + Gyujto.rovid(e), 0, 0).hol(url, forras));
                 } catch (Error e) {
                     // v1.6.1: belső (programhiba): a cikk nem lesz hibás, a futás leáll és kiírja az okát
+                    sor.visszatesz(id);
+                    eredmenyek.add(new Eredm("leallo", id, cim, null, "Belső hiba: " + hibaSzoveg(e), 0, 0).hol(url, forras));
+                } finally {
+                    most[n] = null;
+                }
+            }
+
+            /** v1.7: kötegelt mód – letöltés és prompt, AI nélkül (az AI a kötegben dolgozik rajta). */
+            void elokeszit(long id, String url, String cim, String forras) {
+                try {
+                    Tartalom.Elokeszitett el = Tartalom.elokeszit(b, h, url, forras);
+                    Eredm r = new Eredm("elokeszitve", id, cim, null, "", 0, 0).hol(url, forras);
+                    r.el = el;
+                    eredmenyek.add(r);
+                } catch (Tartalom.VeglegesHiba e) {
+                    eredmenyek.add(new Eredm("vegleges", id, cim, null, e.getMessage(), 0, 0).hol(url, forras));
+                } catch (Tartalom.NincsNet e) {
+                    sor.visszatesz(id);
+                    netVar = true;
+                    eredmenyek.add(new Eredm("net", id, cim, null, e.getMessage(), 0, 0).hol(url, forras));
+                } catch (RuntimeException e) {
+                    eredmenyek.add(new Eredm("vegleges", id, cim, null, "feldolgozási hiba: " + Gyujto.rovid(e), 0, 0).hol(url, forras));
+                } catch (Error e) {
                     sor.visszatesz(id);
                     eredmenyek.add(new Eredm("leallo", id, cim, null, "Belső hiba: " + hibaSzoveg(e), 0, 0).hol(url, forras));
                 } finally {

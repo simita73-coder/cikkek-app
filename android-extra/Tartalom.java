@@ -106,6 +106,16 @@ public final class Tartalom {
         public long bajt = 0;
     }
 
+    /** v1.7: a letöltött, AI-ra kész cikk (a kötegelt módban az AI később, a kötegben dolgozik rajta). */
+    public static final class Elokeszitett {
+        public String prompt = "";
+        public String htmlCim = "";        // a HTML-ből kinyert cím (og:title / h1)
+        public String datum = "";          // a HTML-ből vagy a webcímből
+        public int szovegHossz;
+        public long msLetoltes;
+        public String vegsoUrl = "";
+    }
+
     public static final class Eredmeny {
         public String kategoria = "";
         public String cimkek = "";
@@ -138,6 +148,16 @@ public final class Tartalom {
         AiHttp post(String url, String body, Map<String, String> fejlecek) throws IOException;
 
         boolean netOk();
+
+        /** v1.7: API-lekérdezés (GET) fejlécekkel – a kötegek állapotához és eredményeihez. */
+        default AiHttp apiGet(String url, Map<String, String> fejlecek) throws IOException {
+            throw new IOException("apiGet nincs megvalósítva");
+        }
+
+        /** v1.7: POST a fájl tartalmával (a köteg: több MB – így nem kell egyben a memóriában tartani). */
+        default AiHttp postFajl(String url, java.io.File fajl, Map<String, String> fejlecek) throws IOException {
+            return post(url, new String(java.nio.file.Files.readAllBytes(fajl.toPath()), StandardCharsets.UTF_8), fejlecek);
+        }
     }
 
     /** Leállítás figyelése a hosszú várakozások alatt. */
@@ -199,6 +219,71 @@ public final class Tartalom {
         }
 
         @Override
+        public AiHttp apiGet(String url, Map<String, String> fejlecek) throws IOException {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            try {
+                c.setRequestMethod("GET");
+                c.setConnectTimeout(20000);
+                c.setReadTimeout(120000);
+                for (Map.Entry<String, String> e : fejlecek.entrySet()) {
+                    c.setRequestProperty(e.getKey(), e.getValue());
+                }
+                AiHttp r = new AiHttp();
+                r.kod = c.getResponseCode();
+                InputStream in = r.kod >= 400 ? c.getErrorStream() : c.getInputStream();
+                if (in != null) {
+                    try {
+                        r.test = new String(Gyujto.beolvasMind(in, 128 << 20), StandardCharsets.UTF_8);
+                    } finally {
+                        in.close();
+                    }
+                }
+                return r;
+            } finally {
+                c.disconnect();
+            }
+        }
+
+        @Override
+        public AiHttp postFajl(String url, java.io.File fajl, Map<String, String> fejlecek) throws IOException {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            try {
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setConnectTimeout(20000);
+                c.setReadTimeout(180000);
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                for (Map.Entry<String, String> e : fejlecek.entrySet()) {
+                    c.setRequestProperty(e.getKey(), e.getValue());
+                }
+                c.setFixedLengthStreamingMode(fajl.length());
+                OutputStream os = c.getOutputStream();
+                try (InputStream fin = new java.io.FileInputStream(fajl)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = fin.read(buf)) > 0) {
+                        os.write(buf, 0, n);
+                    }
+                } finally {
+                    os.close();
+                }
+                AiHttp r = new AiHttp();
+                r.kod = c.getResponseCode();
+                InputStream in = r.kod >= 400 ? c.getErrorStream() : c.getInputStream();
+                if (in != null) {
+                    try {
+                        r.test = new String(Gyujto.beolvasMind(in), StandardCharsets.UTF_8);
+                    } finally {
+                        in.close();
+                    }
+                }
+                return r;
+            } finally {
+                c.disconnect();
+            }
+        }
+
+        @Override
         public boolean netOk() {
             Socket s = new Socket();
             try {
@@ -227,23 +312,12 @@ public final class Tartalom {
     public static Eredmeny feldolgoz(Beallitas b, Halozat h, String url, String rssCim, String forras,
                                      Map<String, String> cmap, Megszakito m)
             throws VeglegesHiba, AIHiba, NincsNet {
+        Elokeszitett el = elokeszit(b, h, url, forras);
         Eredmeny e = new Eredmeny();
-        long t0 = System.currentTimeMillis();
-        Oldal o = oldalLetolt(h, url);
-        e.msLetoltes = System.currentTimeMillis() - t0;
-        e.vegsoUrl = o.vegsoUrl;
-        e.szovegHossz = o.szoveg.length();
-        if (o.szoveg.length() < MIN_SZOVEG) {
-            throw new VeglegesHiba("túl rövid tartalom (nem cikk, fizetős vagy blokkolt)"
-                    + (o.http != 0 && o.http != 200 ? " · HTTP " + o.http : ""));
-        }
-        if (sutiSzoveg(o.szoveg)) {
-            throw new VeglegesHiba("süti-/adatvédelmi oldal, nem a cikk (böngésző nélkül nem olvasható)");
-        }
-        String datum = o.datum.isEmpty() ? datumUrlbol(url) : o.datum;
-        String hint = o.cim.isEmpty() ? ""
-                : "\n  A HTML-ből kinyert cím: \"" + o.cim + "\" – ha ez a cikk címe, PONTOSAN ezt add vissza.";
-        String pr = prompt(hint, forras == null ? "" : forras, url, vag(o.szoveg, Math.max(b.szovegKorlat, 1000)));
+        e.msLetoltes = el.msLetoltes;
+        e.vegsoUrl = el.vegsoUrl;
+        e.szovegHossz = el.szovegHossz;
+        String pr = el.prompt;
 
         long t1 = System.currentTimeMillis();
         Map<String, Object> data;
@@ -263,7 +337,56 @@ public final class Tartalom {
             }
         }
         e.msAI = System.currentTimeMillis() - t1;
+        kitolt(e, data, el.htmlCim, el.datum, rssCim, cmap);
+        return e;
+    }
 
+    /**
+     * v1.7: letöltés → szöveg → prompt (AI nélkül). Hibák: VeglegesHiba (túl rövid, süti-oldal, 404), NincsNet.
+     * A kötegelt mód ezt használja; a sima feldolgozás is ezzel kezd.
+     */
+    public static Elokeszitett elokeszit(Beallitas b, Halozat h, String url, String forras) throws VeglegesHiba, NincsNet {
+        Elokeszitett el = new Elokeszitett();
+        long t0 = System.currentTimeMillis();
+        Oldal o = oldalLetolt(h, url);
+        el.msLetoltes = System.currentTimeMillis() - t0;
+        el.vegsoUrl = o.vegsoUrl;
+        el.szovegHossz = o.szoveg.length();
+        if (o.szoveg.length() < MIN_SZOVEG) {
+            throw new VeglegesHiba("túl rövid tartalom (nem cikk, fizetős vagy blokkolt)"
+                    + (o.http != 0 && o.http != 200 ? " · HTTP " + o.http : ""));
+        }
+        if (sutiSzoveg(o.szoveg)) {
+            throw new VeglegesHiba("süti-/adatvédelmi oldal, nem a cikk (böngésző nélkül nem olvasható)");
+        }
+        el.htmlCim = o.cim;
+        el.datum = o.datum.isEmpty() ? datumUrlbol(url) : o.datum;
+        String hint = o.cim.isEmpty() ? ""
+                : "\n  A HTML-ből kinyert cím: \"" + o.cim + "\" – ha ez a cikk címe, PONTOSAN ezt add vissza.";
+        el.prompt = prompt(hint, forras == null ? "" : forras, url, vag(o.szoveg, Math.max(b.szovegKorlat, 1000)));
+        return el;
+    }
+
+    /**
+     * v1.7: az AI válaszszövegéből (JSON) az eredmény – a kötegelt mód eredményeihez (ott nincs második próba).
+     * Hibák: VeglegesHiba (érvénytelen / üres válasz, NEM CIKK).
+     */
+    public static Eredmeny tartalomEredmeny(String aiSzoveg, String htmlCim, String datum, String rssCim,
+                                            Map<String, String> cmap) throws VeglegesHiba {
+        Map<String, Object> data;
+        try {
+            data = aiJson(aiSzoveg);
+        } catch (IllegalArgumentException x) {
+            throw new VeglegesHiba("érvénytelen AI-válasz: " + x.getMessage());
+        }
+        Eredmeny e = new Eredmeny();
+        kitolt(e, data, htmlCim, datum, rssCim, cmap);
+        return e;
+    }
+
+    /** Az AI JSON-jából a mezők (közös a sima és a kötegelt módnak). */
+    static void kitolt(Eredmeny e, Map<String, Object> data, String htmlCim, String datum, String rssCim,
+                       Map<String, String> cmap) throws VeglegesHiba {
         String note = egysor(szoveg(data.get("osszefoglalo")));
         if (note.isEmpty()) {
             throw tokennel(new VeglegesHiba("üres összefoglaló"), e);
@@ -271,15 +394,15 @@ public final class Tartalom {
         if (note.toUpperCase(Locale.ROOT).startsWith("NEM CIKK")) {
             throw tokennel(new VeglegesHiba(note.length() > 150 ? note.substring(0, 150) : note), e);
         }
+        String hc = htmlCim == null ? "" : htmlCim;
         String aiCim = egysor(szoveg(data.get("cim")));
-        String orig = !o.cim.isEmpty() && o.cim.length() > 5 ? o.cim : aiCim;
-        String pub = !datum.isEmpty() ? datum : ervenyesDatum(szoveg(data.get("datum")));
+        String orig = !hc.isEmpty() && hc.length() > 5 ? hc : aiCim;
+        String pub = datum != null && !datum.isEmpty() ? datum : ervenyesDatum(szoveg(data.get("datum")));
         e.kategoria = egysor(szoveg(data.get("kategoria")));
         e.cimkek = normalizeTags(data.get("cimkek"), cmap);
         e.osszefoglalo = note;
         e.pubDatum = pub;
         e.eredetiCim = orig.isEmpty() ? (rssCim == null ? "" : rssCim) : orig;
-        return e;
     }
 
     private static VeglegesHiba tokennel(VeglegesHiba v, Eredmeny e) {

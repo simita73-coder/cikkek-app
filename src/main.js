@@ -813,6 +813,10 @@ function paintCard(r) {
   } else if (r.ai_status && String(r.ai_status).startsWith('HIBA')) {
     aiEl.innerHTML = `<div class="ai-err">⚠ Nincs AI-összefoglaló: ${esc(String(r.ai_status).slice(5).trim())}</div>`;
     aiEl.style.display = 'block';
+  } else if (r.ai_status && String(r.ai_status).startsWith('KÖTEG')) {
+    // v1.7: a kötegelt tartalomírás már elküldte – az eredmény általában 1 órán belül jön
+    aiEl.innerHTML = '<div class="ai-wait">📦 Kötegben – az AI-tartalom hamarosan megérkezik</div>';
+    aiEl.style.display = 'block';
   } else { aiEl.innerHTML = ''; aiEl.style.display = 'none'; }
   $('card-url').textContent = r.url ? (r.url.length > 140 ? r.url.slice(0, 140) + '…' : r.url) : '';
 

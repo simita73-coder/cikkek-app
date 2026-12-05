@@ -347,6 +347,9 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 #tt-naplo:empty{display:none}
 #tt-hibak{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);overflow:hidden}
 #tt-hibak:empty{display:none}
+#tt-kotegek{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);overflow:hidden}   /* v1.7 */
+#tt-kotegek:empty{display:none}
+.ai-wait{color:var(--txt3);font-size:13px}
 .tt-hk-fej{padding:7px 10px;font-weight:700;font-size:13px;border-bottom:1px solid var(--border);background:var(--bg3)}
 .gy-row.tt-hk{grid-template-columns:1fr auto auto;align-items:center}
 .gy-row.tt-hk .gy-t{grid-column:1 / span 3;color:var(--txt3)}
@@ -710,11 +713,11 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 
         <div class="section">
           <h3>🗂 Melyik adatbázis</h3>
-          <div class="seg"><button id="tt-cel-hr">📰 hr.db</button><button id="tt-cel-bm">📚 bm.db</button></div>
+          <div class="seg"><button id="tt-cel-hr">📰 hr.db</button><button id="tt-cel-bm">📚 bm.db</button><button id="tt-cel-hb">🏹 hb.db</button></div>
           <div class="box" id="tt-cel-info">–</div>
           <div id="tt-hibak"></div>
           <button class="big-btn2" id="tt-hibas" disabled>↻ Hibás cikkek vissza a sorba</button>
-          <div class="info">hr.db: amelyiknek még nincs AI-tartalma. bm.db: amelyiknek nincs összefoglalója. Sorrend: a 🎯 témák találatai, aztán az eldöntetlenek véletlenszerűen, a már eldöntöttek a végén; a gyűjtés közben hozott új cikkek kerülnek sorra elsőként. A ↻ gomb a(z) <span id="tt-hibas-db">hr.db</span> „HIBA” jelölésű cikkeit teszi vissza.</div>
+          <div class="info">hr.db: amelyiknek még nincs AI-tartalma. bm.db és hb.db: amelyiknek nincs összefoglalója. Sorrend: a 🎯 témák találatai, aztán az eldöntetlenek véletlenszerűen, a már eldöntöttek a végén; a gyűjtés közben hozott új cikkek kerülnek sorra elsőként. A ↻ gomb a(z) <span id="tt-hibas-db">hr.db</span> „HIBA” jelölésű cikkeit teszi vissza.</div>
         </div>
 
         <div class="section">
@@ -731,6 +734,22 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <div class="field-label">Ár: $ / 1 millió token (bemenő · kimenő) – a költség kiírásához</div>
           <div class="tt-row"><input type="text" id="tt-ar-be" class="txt-input" inputmode="decimal"><input type="text" id="tt-ar-ki" class="txt-input" inputmode="decimal"><button class="big-btn2" id="tt-ar-apply">✔ Alkalmaz</button></div>
           <div class="info">A kulcs csak ezen a telefonon van, az app saját tárhelyén (nem a Cikkek mappában, így a Mega sem tölti fel). Ingyenes Gemini: a Google AI Studióban kártya nélküli projektben készíts kulcsot; a napi keret magyar idő szerint 9:00-kor nullázódik. A szolgáltató, a modell és a kulcs a következő indítástól számít.</div>
+        </div>
+
+        <div class="section">
+          <h3>📦 Kötegelt mód (Claude – fél ár)</h3>
+          <div class="check-row" style="border-bottom:none"><input type="checkbox" id="tt-koteg"><label for="tt-koteg">📦 Kötegelt tartalomírás</label></div>
+          <div class="box no" id="tt-koteg-figy" style="display:none">⚠️ A kötegelt mód csak Claude-dal működik – fent válaszd az Anthropic Claude-ot.</div>
+          <div id="tt-koteg-beall" style="display:none">
+            <div class="field-label">Köteg mérete (cikk) – ennyi előkészített cikk megy el egyben (alap: 2000)</div>
+            <div class="stepper"><button data-tt="kmeret:-500">−</button><input type="number" id="tt-kmeret" class="txt-input" min="100" max="20000" step="500" inputmode="numeric"><button data-tt="kmeret:500">+</button><button class="big-btn2 tt-ok" data-tt-ok="kmeret">✔ Alkalmaz</button></div>
+            <div class="field-label">Kötegelt napi keret (cikk) – ennyit küld el naponta (alap: 10 000)</div>
+            <div class="stepper"><button data-tt="kkeret:-1000">−</button><input type="number" id="tt-kkeret" class="txt-input" min="100" max="200000" step="1000" inputmode="numeric"><button data-tt="kkeret:1000">+</button><button class="big-btn2 tt-ok" data-tt-ok="kkeret">✔ Alkalmaz</button></div>
+          </div>
+          <div id="tt-kotegek"></div>
+          <button class="big-btn2" id="tt-koteg-ell">↻ Kötegek ellenőrzése most</button>
+          <div class="info" id="tt-koteg-ell-info"></div>
+          <div class="info">Kötegelve a telefon letölti a cikkeket és elkészíti a kéréseket, de nem vár az AI-ra: amint összegyűlt egy köteg, egyben elküldi a Claude-nak. A Claude fél áron dolgozik rajta, általában 1 órán belül (legkésőbb 24 óra alatt) kész. A telefon negyedóránként ránéz – bezárt appnál is –, és a kész köteg eredményét beírja; értesítést is kapsz. A kötegben lévő cikkek „📦 kötegben” jelölést kapnak, így nem mennek el kétszer; a hibásak a ❌ Hibák oka panelre kerülnek, a lejártak vissza a sorba. Amíg köteg van feldolgozás alatt, ne cseréld ki a cél-adatbázis fájlját. A 🎯 témák itt is előre kerülnek.</div>
         </div>
 
         <div class="section">

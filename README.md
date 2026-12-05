@@ -21,7 +21,9 @@ A fejléc 2. sorában a 📰 HR ▾ gombbal (lenyíló menü) lehet választani 
 | `android-extra/NaploFajl.java` | 📄 a naplófájlok (`Cikkek/Naplok/`): gyűjtés körönként + napi összesítő, tartalomírás hibái |
 | `src/tartalom-ful.js` | 📝 a ⚙️ Tartalom fül: AI/modell/kulcs/ár, ▶ ⏸ ⏹, 🧪 próba, keret, szálak, témák, költség, legutóbbiak; 📝 a statisztika-sorban |
 | `android-extra/Tartalom.java` | 📝 a tartalomírás magja (Androidtól független): cikk letöltése és szövege, AI-hívás (OpenAI / Gemini / Claude), JSON, címkék, sor |
-| `android-extra/TartalomSzolgaltatas.java` | 📝 a futtató: előtér-szolgáltatás állandó értesítéssel, munkás szálak, írás a hr.db / bm.db-be, napi keret, költség |
+| `android-extra/TartalomSzolgaltatas.java` | 📝 a futtató: előtér-szolgáltatás állandó értesítéssel, munkás szálak, írás a hr.db / bm.db / hb.db-be, napi keret, költség; kötegelt módban az előkészítés és a küldés |
+| `android-extra/Koteg.java` | 📦 a kötegelt mód magja (Androidtól független): kérések gyűjtése fájlba, küldés, állapot, eredmények, lemondás (Claude Message Batches API) |
+| `android-extra/KotegWorker.java` | 📦 negyedóránként ellenőrzi a kötegeket (bezárt appnál is), és beírja a kész eredményt |
 | `www/tag_case_map.json` | a címke-szótár (a laptopos HunterBoté) – ha a Cikkek mappában is van ilyen, az az elsőbb |
 | `src/merge.js` | 🔀 összevonás egy másik ugyanilyen fájllal |
 | `src/dupes.js` | 👯 duplikációk |
@@ -118,8 +120,9 @@ kategória („Fő - Al”), 3–8 címke, 3–5 mondatos összefoglaló – ugy
 - **Kézzel indul** (▶), előtér-szolgáltatásként fut állandó értesítéssel (⏸ / ⏹ az értesítésben is), zárolt
   képernyővel is. Leáll: ha elfogynak a cikkek · eléri a napi keretet (alap 3000) · végleges AI-hiba (rossz kulcs,
   elfogyott egyenleg, elfogyott napi ingyenes Gemini-keret, ismeretlen modell) · 10 átmeneti AI-hiba egymás után.
-- **Melyik cikkek:** hr.db – amelyiknek még nincs AI-állapota (`ai_status` üres); bm.db – amelyiknek nincs
-  összefoglalója (`note` üres) és nem hibás. A ↻ gomb a „HIBA” jelölésűeket visszateszi a sorba.
+- **Melyik cikkek:** hr.db – amelyiknek még nincs AI-állapota (`ai_status` üres); bm.db és (v1.7) hb.db – amelyiknek
+  nincs összefoglalója (`note` üres), nem hibás és nincs kötegben. A ↻ gomb a „HIBA” jelölésűeket visszateszi a sorba.
+  A HunterBot v1.33 „🤖 AI-tartalom” kikapcsolva csak címet, webcímet, dátumot ment – ezeket írja meg a telefon.
 - **❌ Hibák oka (v1.6.2):** a hibás cikkek csoportonként (🔗 404/410 · 🚫 a szerver elutasította · 📄 túl rövid ·
   🍪 süti-oldal · 🤖 az AI szerint nem cikk · ⚠️ AI-válaszhiba · ⚙️ feldolgozási hiba · ❓ egyéb), csoportonként ↻.
 - **Naplófájl (v1.6.2):** `Cikkek/Naplok/tartalom_ÉÉÉÉ-HH.txt`: indulás és vége (összesítővel), minden ❌ hiba
@@ -137,6 +140,29 @@ kategória („Fő - Al”), 3–8 címke, 3–5 mondatos összefoglaló – ugy
 - Eltérés a laptoptól: nincs Chrome – ha a sima letöltés nem ad elég szöveget, „HIBA: túl rövid…” (a laptopon is
   csak ~5%-nál kellett a böngésző). A süti-/hozzájárulási oldalt (pl. Google Hírek) az AI-hívás előtt felismeri,
   így arra nem megy pénz; a meta-refresh / JavaScript-átirányítást (pl. rd.hirkereso.hu) követi.
+
+## 📦 Kötegelt tartalomírás (v1.7)
+
+A Claude „Message Batches” szolgáltatása: fél áron dolgozik, az eredmény általában 1 órán belül (legkésőbb 24 óra
+alatt) kész. A sok régi cikkhez (pl. a HunterBot origós archívuma a hb.db-ben).
+
+- **Be:** ⚙️ 📝 Tartalom → 📦 Kötegelt mód (csak Claude-dal). Köteg mérete (alap 2000 cikk, léptető ±500), kötegelt
+  napi keret (alap 10 000, ±1000) – a sima napi kerettől független.
+- **▶ Indítás:** a telefon letölti a cikkeket és elkészíti a kéréseket (ugyanaz a prompt, mint a sima módban), de
+  nem vár az AI-ra: egy fájlba gyűjti őket, és ha összegyűlt egy köteg, egyben elküldi. A kötegben lévő cikkek
+  `ai_status = 'KÖTEG: <azonosító>'` jelölést kapnak (így nem mennek el kétszer; a kártyán „📦 Kötegben”).
+  Leállításkor a félkész köteg is elmegy. A 🎯 témák itt is előre kerülnek. Az előkészítés hibái (404, túl rövid,
+  süti-oldal) AI nélkül, ingyen „HIBA” jelölést kapnak.
+- **Eredmény:** a KotegWorker negyedóránként ránéz (bezárt appnál is; „↻ Kötegek ellenőrzése most” gomb is van).
+  A kész köteg eredményét beírja (mint a sima mód: csak az üres mezőket tölti ki, a címkék bővülnek), értesítést küld.
+  A hibás válasz (NEM CIKK, érvénytelen) „HIBA” lesz; a túlterhelt, lejárt, lemondott kérések cikkei visszakerülnek
+  a sorba. Ha közben kézzel visszatettél vagy töröltél egy cikket, arra nem ír rá.
+- **Költség:** a beírt ár fele (a napi költségbe beszámít). A kötegek listája: küldés ideje, cél, darab, állapot,
+  kész / hibás / vissza, költség; a folyamatban lévő ✖-szel lemondható (a kész kérések eredménye megmarad).
+- **Fájlok:** a gyűlő kérések és a kötegek adatai az app saját tárhelyén (nem a Mega-mappában). Amíg köteg van
+  feldolgozás alatt, ne cseréld ki a cél-adatbázis fájlját (az eredmény a régi fájl cikkeihez tartozik).
+- **Naplófájl:** `Naplok/tartalom_ÉÉÉÉ-HH.txt`: „INDUL (📦 KÖTEGELT)”, „📦 KÖTEG ELKÜLDVE”, „📦 KÖTEG KÉSZ” és a
+  köteg hibás cikkei.
 
 ## 📓 Napló (naplo.db, v1.3)
 
@@ -192,6 +218,9 @@ A Java-rész (Tartalom, TartalomSzolgaltatas) a laptopon, Android nélkül is te
 (dátum, cím, témák, címkék, JSON), hamis hálózattal az AI-hibák, és a szolgáltatás teljes futása (keret, szünet, leállítás).
 
 ## Verziók
+
+- **v1.7** – 📦 kötegelt tartalomírás Claude-dal (fél ár, az eredményt a háttérben, negyedóránként ellenőrzi és
+  beírja); a 🏹 hb.db is lehet a tartalomírás célja; a kártyán „📦 Kötegben” jelzés.
 
 - **v1.6.2** – Claude Haiku 5.5 javítás (a gondolkodás elvitte a válasz helyét: most „effort: low”, gondolkodás ki,
   4096 token; ha a modell nem fogadja, magától nélküle próbálja); helyes alapárak (Gemini Flash-Lite fizetős

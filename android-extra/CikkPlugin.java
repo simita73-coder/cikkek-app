@@ -1087,7 +1087,8 @@ public class CikkPlugin extends Plugin {
 
     /**
      * Beállítások mentése (mind opcionális): ai, modell, kulcs (+ kulcsAi: melyik AI-é; üres szöveg = törlés),
-     * napiKeret, szalak, szovegKorlat, temak, cel (hr|bm), hrPath, bmPath, arBe, arKi ($ / 1M token).
+     * napiKeret, szalak, szovegKorlat, temak, cel (hr|bm|hb), hrPath, bmPath, hbPath, arBe, arKi ($ / 1M token);
+     * v1.7: kotegelt (Claude kötegelt mód), kotegMeret (cikk / köteg), kotegKeret (kötegelt napi keret).
      */
     @PluginMethod
     public void tartalomBeallit(PluginCall call) {
@@ -1130,8 +1131,24 @@ public class CikkPlugin extends Plugin {
                 ed.putString("temak", temak);
             }
             String cel = call.getString("cel");
-            if ("hr".equals(cel) || "bm".equals(cel)) {
+            if ("hr".equals(cel) || "bm".equals(cel) || "hb".equals(cel)) {
                 ed.putString("cel", cel);
+            }
+            String hb = call.getString("hbPath");
+            if (hb != null && !hb.isEmpty()) {
+                ed.putString("hbPath", hb);
+            }
+            Boolean kt = call.getBoolean("kotegelt");
+            if (kt != null) {
+                ed.putBoolean("kotegelt", kt);
+            }
+            Integer km = call.getInt("kotegMeret");
+            if (km != null) {
+                ed.putInt("kotegMeret", Math.max(100, Math.min(20000, km)));
+            }
+            Integer kk = call.getInt("kotegKeret");
+            if (kk != null) {
+                ed.putInt("kotegKeret", Math.max(100, Math.min(200000, kk)));
             }
             String hr = call.getString("hrPath");
             if (hr != null && !hr.isEmpty()) {
@@ -1176,10 +1193,22 @@ public class CikkPlugin extends Plugin {
                 call.reject("Nincs meg az adatbázis: " + path);
                 return;
             }
-            int keret = sp.getInt("napiKeret", 3000);
-            if (TartalomSzolgaltatas.Stat.napDb() >= keret) {
-                call.reject("A mai keret (" + keret + " cikk) már elfogyott – emeld meg, vagy holnap folytasd");
-                return;
+            if (sp.getBoolean("kotegelt", false)) {
+                if (!"claude".equals(b.ai)) {
+                    call.reject("A kötegelt mód csak Claude-dal működik – válaszd a Claude-ot, vagy kapcsold ki a kötegelt módot");
+                    return;
+                }
+                int kk = sp.getInt("kotegKeret", 10000);
+                if (TartalomSzolgaltatas.Stat.kotegNapDb() >= kk) {
+                    call.reject("A mai kötegelt keret (" + kk + " cikk) már elfogyott – emeld meg, vagy holnap folytasd");
+                    return;
+                }
+            } else {
+                int keret = sp.getInt("napiKeret", 3000);
+                if (TartalomSzolgaltatas.Stat.napDb() >= keret) {
+                    call.reject("A mai keret (" + keret + " cikk) már elfogyott – emeld meg, vagy holnap folytasd");
+                    return;
+                }
             }
             Intent i = new Intent(getContext(), TartalomSzolgaltatas.class);
             i.setAction(TartalomSzolgaltatas.M_INDIT);
@@ -1188,6 +1217,35 @@ public class CikkPlugin extends Plugin {
         } catch (Exception e) {
             call.reject(msg(e));
         }
+    }
+
+    /** v1.7: a kötegek ellenőrzése most (az eredmény beírása is), a háttérben; a végén az állapottal tér vissza. */
+    @PluginMethod
+    public void kotegEllenoriz(PluginCall call) {
+        new Thread(() -> {
+            try {
+                int n = KotegWorker.ellenoriz(getContext(), new TartalomSzolgaltatas.AndroidHalozat(getContext()));
+                JSObject r = TartalomSzolgaltatas.allapot(getContext());
+                r.put("lezart", n);
+                call.resolve(r);
+            } catch (Throwable e) {
+                call.reject(TartalomSzolgaltatas.hibaSzoveg(e));
+            }
+        }, "koteg-ellenor").start();
+    }
+
+    /** v1.7: egy köteg lemondása ({id}). */
+    @PluginMethod
+    public void kotegLemond(PluginCall call) {
+        String id = call.getString("id", "");
+        new Thread(() -> {
+            try {
+                KotegWorker.lemond(getContext(), new TartalomSzolgaltatas.AndroidHalozat(getContext()), id);
+                call.resolve(TartalomSzolgaltatas.allapot(getContext()));
+            } catch (Throwable e) {
+                call.reject(TartalomSzolgaltatas.hibaSzoveg(e));
+            }
+        }, "koteg-lemond").start();
     }
 
     @PluginMethod

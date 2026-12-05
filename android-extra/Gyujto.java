@@ -346,13 +346,18 @@ public final class Gyujto {
     }
 
     static byte[] beolvasMind(InputStream in) throws IOException {
+        return beolvasMind(in, MAX_MERET);
+    }
+
+    /** v1.7: nagyobb korláttal is (a kötegek eredményfájlja több MB lehet). */
+    static byte[] beolvasMind(InputStream in, int max) throws IOException {
         ByteArrayOutputStream bo = new ByteArrayOutputStream(64 * 1024);
         byte[] buf = new byte[16 * 1024];
         int k;
         while ((k = in.read(buf)) > 0) {
             bo.write(buf, 0, k);
-            if (bo.size() > MAX_MERET) {
-                throw new IOException("Túl nagy válasz (> " + (MAX_MERET >> 20) + " MB)");
+            if (bo.size() > max) {
+                throw new IOException("Túl nagy válasz (> " + (max >> 20) + " MB)");
             }
         }
         return bo.toByteArray();
