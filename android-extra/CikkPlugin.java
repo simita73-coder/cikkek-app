@@ -646,8 +646,8 @@ public class CikkPlugin extends Plugin {
         try {
             File src = new File(call.getString("src", ""));
             File dst = new File(call.getString("dst", ""));
-            if (!OWN_FILE.matcher(src.getName()).matches()) {
-                call.reject("Csak az app saját csomagja helyezhető át");
+            if (!OWN_FILE.matcher(src.getName()).matches() && !TS_CSOMAG.matcher(src.getName()).matches()) {
+                call.reject("Csak az app saját csomagja vagy időbélyeges csomag (pl. hb_2026-12-06_0645.db) helyezhető át");
                 return;
             }
             if (!src.isFile()) {
@@ -694,6 +694,9 @@ public class CikkPlugin extends Plugin {
             call.reject(msg(e));
         }
     }
+
+    /** v1.10: időbélyeges csomag (a HunterBot v1.34 gyűjtőfájlja): hb_ÉÉÉÉ-HH-NN_ÓÓPP[_n].db – áthelyezhető (beolvasva/). */
+    private static final Pattern TS_CSOMAG = Pattern.compile("^[a-z]{2}_\\d{4}-\\d\\d-\\d\\d_\\d{4}(_\\d+)?\\.db$");
 
     /** A saját fájlok törölhetők: biztonsági másolat (…_elotte_ / …_mentes_ ÉÉÉÉHHNN_ÓÓPP(PP).db) és beolvasott csomag. */
     private static final Pattern OWN_FILE = Pattern.compile(

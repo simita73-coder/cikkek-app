@@ -1,4 +1,4 @@
-# Cikkek – v1.9
+# Cikkek – v1.10
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -99,7 +99,11 @@ soronként 5 (v1.6.2) – a második sorban van hely újaknak (🧭 Triage).
   A jóváhagyott sorok: `decided_by = 'ai_ok'`.
 - **🗑 Törlés:** saját törlésre jelöltjeim végleges törlése · 👯 duplikációk · 🔧 védett+törölni javítás.
 - **📓 Napló:** összesítés · ✂️ szétválasztás · 🗜 tömörítés (VACUUM).
-- **🔀 Összevon:** összevonás egy másik ugyanilyen fájllal (v1.8: a 📥 / 📤 csere kivéve).
+- **🔀 Összevon:** összevonás egy másik ugyanilyen fájllal (v1.8: a 📥 / 📤 csere kivéve). v1.10: a 🔎 Fájl keresése
+  a megadott név mellett a mappa **időbélyeges csomagjait** is listázza (a HunterBot v1.34 gyűjtőfájljai:
+  `hb_ÉÉÉÉ-HH-NN_ÓÓPP[_n].db`), időrendben, jelölőkkel – egyszerre több is összevonható, a legrégebbivel kezdve
+  (egy biztonsági másolat előtte; hiba esetén a többi kimarad). A típust a név eleje adja (hb_… → hb), az
+  időbélyeg nem számít. Kapcsolóval (alap: be) az összevont csomag a `beolvasva/` almappába kerül.
 - **🧭 Triage (v1.8):** lásd lent.
 - **🎨 Kinézet:** dupla érintés elleni védelem · színek.
 
@@ -286,6 +290,9 @@ valódi SQLite-tal (profil, javaslat, kérdés, AI kiesése, leállítás, megje
 v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, keretbeli gomb, takaró, görgetés, képek, MHTML).
 
 ## Verziók
+
+- **v1.10** – 🔀 összevonás: a HunterBot időbélyeges csomagjai (`hb_ÉÉÉÉ-HH-NN_ÓÓPP.db`) magától a listában,
+  egyszerre több is összevonható; utána a `beolvasva/` almappába kerülnek (kapcsolóval).
 
 - **v1.9** – 📝 tartalom és 💾 MHTML a látható cikkhez (a fejléc 2. sorában, minden nézetben); MHTML mentés a
   telefonon (asztali nézet, rules.txt, süti-gombok, reklámszűrő, görgetés, 🧪 próba); 📚 ▾ lenyíló menü

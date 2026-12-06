@@ -1090,10 +1090,11 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
     <div class="modal-body">
       <div class="field-label">A másik fájl mappája a telefonon</div>
       <input type="text" id="merge-dir" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
-      <div class="field-label">A másik fájl neve (ugyanilyen felépítésű)</div>
+      <div class="field-label">A másik fájl neve (ugyanilyen felépítésű) – a mappa időbélyeges csomagjait (pl. hb_2026-12-06_0645.db) magától is megtalálja</div>
       <input type="text" id="merge-file" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
       <button class="big-btn2" id="merge-scan-btn">🔎 Fájl keresése</button>
-      <div class="check-row mg-file" style="border-bottom:none"><input type="checkbox" id="mg-file-chk" disabled><label for="mg-file-chk"><span id="mg-file-name">–</span><small id="mgst-file">–</small></label></div>
+      <div id="mg-files"></div>
+      <div class="check-row" style="border-bottom:none"><input type="checkbox" id="mg-athelyez" checked><label for="mg-athelyez" style="font-size:14px">📁 Az összevont időbélyeges csomagok (pl. hb_2026-12-06_0645.db) utána a <b>beolvasva/</b> almappába kerülnek – így nem vonod össze kétszer</label></div>
       <div class="field-label">Ha egy közös cikk leíró mezői (cím, kategória, jegyzet…) eltérnek, melyik oldal értéke maradjon? (A címkék, a védelem és a döntések mindkét oldalról egyesülnek.)</div>
       <div style="display:flex;flex-direction:column">
         <div class="check-row"><input type="radio" name="mg-prim" id="mg-prim-own" value="own" checked><label for="mg-prim-own">📱 A megnyitott fájlé</label></div>

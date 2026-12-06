@@ -190,16 +190,28 @@ export function createMerge(env) {
   }
 
   // ── felület ────────────────────────────────────────────────────────────────
-  const otherPath = () => `${st.dir}/${st.file}`;
+  // v1.10: a megadott nevű fájl mellett a mappa IDŐBÉLYEGES csomagjai is (pl. hb_2026-12-06_0645.db – a HunterBot
+  // v1.34 ilyen néven kezd új gyűjtőfájlt): mind egy listában, jelölőkkel, a legrégebbi elöl.
+  st.files = [];
+  const pathOf = name => `${st.dir}/${name}`;
   const prim = () => ($('mg-prim-other').checked ? 'other' : 'own');
-  const keyNow = () => JSON.stringify([st.dir, st.file, prim(), db()]);
-  const okFile = () => !$('mg-file-chk').disabled && $('mg-file-chk').checked;
+  const chosen = () => [...document.querySelectorAll('#mg-files .mg-fchk')].filter(c => c.checked && !c.disabled).map(c => c.dataset.name);
+  const keyNow = () => JSON.stringify([st.dir, chosen(), prim(), db()]);
+  const okFile = () => chosen().length > 0;
   const refreshButtons = () => {
     $('merge-scan-btn').disabled = st.running;
     $('merge-preview-btn').disabled = st.running || !okFile();
     $('merge-run-btn').disabled = st.running || !okFile() || st.previewKey !== keyNow();
+    $('merge-run-btn').textContent = chosen().length > 1 ? `✅ Összevonás indítása (${chosen().length} fájl)` : '✅ Összevonás indítása';
   };
   const invalidate = () => { st.previewKey = null; $('merge-preview').style.display = 'none'; refreshButtons(); };
+  const reEsc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  /** Az időbélyeges név (alap_ÉÉÉÉ-HH-NN_ÓÓPP[_n].db) rendezőkulcsa, vagy null. */
+  function tsKulcs(name, base) {
+    const m = new RegExp(`^${reEsc(base)}_(\\d{4}-\\d\\d-\\d\\d_\\d{4})(?:_(\\d+))?\\.db$`, 'i').exec(name);
+    return m ? m[1] + '_' + String(m[2] || 1).padStart(4, '0') : null;
+  }
+  const athelyez = () => $('mg-athelyez').checked;
 
   async function scan() {
     const dir = $('merge-dir').value.trim().replace(/\/+$/, '');
@@ -208,16 +220,26 @@ export function createMerge(env) {
     if (dir !== defaultDir) lsSet('ck_path_merge', dir); else lsDel('ck_path_merge');
     st.dir = dir; st.file = file; invalidate();
     $('merge-result').style.display = 'none';
-    const cb = $('mg-file-chk'), stEl = $('mgst-file');
-    let ok = false, txt = '';
-    try {
-      const info = await NATIVE.checkPath({ path: otherPath() });
-      if (!(info.exists && info.isFile)) txt = '✘ nincs ilyen fájl a mappában';
-      else if (otherPath() === env.activePath()) txt = '✘ ez a megnyitott adatbázis maga (válassz másik mappát)';
-      else { ok = true; txt = `✔ megtalálva · ${(info.size / 1048576).toFixed(info.size > 10485760 ? 0 : 1)} MB`; }
-    } catch (e) { txt = '✘ ' + errText(e); }
-    cb.disabled = !ok; cb.checked = ok; stEl.textContent = txt;
-    $('mg-file-name').textContent = file;
+    const base = env.activeFileName().replace(/\.db$/i, '');
+    let names = [];
+    try { names = ((await NATIVE.listFiles({ dir })).files || []).map(String); } catch { /* nincs ilyen mappa */ }
+    const ts = names.map(n => [n, tsKulcs(n, base)]).filter(x => x[1]).sort((x, y) => (x[1] < y[1] ? -1 : 1)).map(x => x[0]);
+    const lista = [file, ...ts.filter(n => n !== file)];
+    st.files = [];
+    for (const name of lista) {
+      const f = { name, ts: !!tsKulcs(name, base), ok: false, txt: '' };
+      try {
+        const info = await NATIVE.checkPath({ path: pathOf(name) });
+        if (!(info.exists && info.isFile)) f.txt = '✘ nincs ilyen fájl a mappában';
+        else if (pathOf(name) === env.activePath()) f.txt = '✘ ez a megnyitott adatbázis maga (válassz másik mappát)';
+        else { f.ok = true; f.txt = `✔ megtalálva · ${(info.size / 1048576).toFixed(info.size > 10485760 ? 0 : 1)} MB${f.ts ? ' · ⏱ időbélyeges csomag' : ''}`; }
+      } catch (e) { f.txt = '✘ ' + errText(e); }
+      if (f.ok || name === file) st.files.push(f);
+    }
+    $('mg-files').innerHTML = st.files.map((f, i) => `<div class="check-row mg-file${f.ok ? '' : ' off'}" style="border-bottom:none">` +
+      `<input type="checkbox" class="mg-fchk" id="mg-f-${i}" data-name="${esc(f.name)}"${f.ok ? ' checked' : ' disabled'}>` +
+      `<label for="mg-f-${i}"><span>${esc(f.name)}</span><small>${esc(f.txt)}</small></label></div>`).join('');
+    document.querySelectorAll('#mg-files .mg-fchk').forEach(c => c.addEventListener('change', invalidate));
     refreshButtons();
   }
 
@@ -226,9 +248,13 @@ export function createMerge(env) {
     box.style.display = ''; box.innerHTML = 'Számolás…'; st.running = true; refreshButtons();
     try {
       const fc = await env.findCmap([st.dir]); st.cmap = fc.cmap; st.cmapPath = fc.path;
-      let out;
-      try { out = await withAttached(otherPath(), preview); }
-      catch (e) { box.innerHTML = '❌ ' + esc(errText(e)); return; }
+      const nevek = chosen(), out = [];
+      for (const name of nevek) {
+        if (nevek.length > 1) out.push(`<b>📂 ${esc(name)}</b>`);
+        try { out.push(...(await withAttached(pathOf(name), preview))); }
+        catch (e) { box.innerHTML = out.join('<br>') + (out.length ? '<br>' : '') + `❌ ${esc(name)}: ${esc(errText(e))}`; return; }
+      }
+      if (nevek.length > 1) out.push('<span style="color:var(--txt3)">(Fájlonként, a mostani állapothoz képest – egymás után vonódnak össze, a legrégebbivel kezdve.)</span>');
       box.innerHTML = out.join('<br>') + `<br><span style="color:var(--txt3)">${esc(st.cmapPath ? `Címke-szótár: ${st.cmapPath}` : 'Címke-szótár: nincs (tag_case_map.json)')}</span>`;
       st.previewKey = keyNow();
     } finally { st.running = false; refreshButtons(); }
@@ -260,28 +286,44 @@ export function createMerge(env) {
     box.className = 'box'; box.style.display = ''; logEl.textContent = '';
     st.running = true; refreshButtons();
     let fail = false;
+    const nevek = chosen(), base = env.activeFileName().replace(/\.db$/i, '');
     try {
       log(`📂 ${env.activeFileName()}`);
       try {
         log('  biztonsági másolat készül…', 1);
         const dst = await backup();
         log(`  mentés: ${dst.replace(/^.*\//, '')}`, 2);
-        await env.naplo.withAttached(db(), () => withAttached(otherPath(), () => mergeRun(log, prim())));
-        log('  ✔ kész');
-      } catch (e) { fail = true; log('  ❌ ' + errText(e) + ' – semmi nem változott'); }
+      } catch (e) { fail = true; log('  ❌ A biztonsági másolat nem sikerült: ' + errText(e) + ' – semmi nem változott'); }
+      for (let i = 0; !fail && i < nevek.length; i++) {
+        const name = nevek[i];
+        if (nevek.length > 1) log(`\n➕ ${i + 1}/${nevek.length}: ${name}`);
+        try {
+          await env.naplo.withAttached(db(), () => withAttached(pathOf(name), () => mergeRun(log, prim())));
+          log('  ✔ kész');
+        } catch (e) {
+          fail = true; log(`  ❌ ${errText(e)} – ebből a fájlból semmi nem változott` + (i < nevek.length - 1 ? '; a többi kimaradt' : ''));
+          break;
+        }
+        if (athelyez() && tsKulcs(name, base)) {           // v1.10: az összevont csomag a beolvasva/ almappába
+          try { await NATIVE.moveFile({ src: pathOf(name), dst: `${st.dir}/beolvasva/${name}` }); log(`  📁 áthelyezve: beolvasva/${name}`); }
+          catch (e) { log(`  ⚠️ Nem helyezhető át (${errText(e)}) – a fájl a helyén maradt`); }
+        }
+      }
       box.className = 'box ' + (fail ? 'no' : 'ok');
-      log(fail ? '\n⚠️ Hiba történt (lásd fent).' : '\n✅ Az összevonás kész.');
+      log(fail ? '\n⚠️ Hiba történt (lásd fent).' : nevek.length > 1 ? `\n✅ Az összevonás kész (${nevek.length} fájl).` : '\n✅ Az összevonás kész.');
       toast(fail ? '⚠️ Az összevonás hibával végzett' : '✅ Összevonás kész', 3500);
     } finally {
       st.running = false; st.previewKey = null; refreshButtons();
       try { await env.onDone(); } catch { /* nem végzetes */ }
+      if (athelyez()) { const r = lines.slice(); await scan(); logEl.textContent = r.join('\n'); $('merge-result').style.display = ''; }   // az áthelyezettek eltűnnek a listából
     }
   }
 
   $('merge-scan-btn').onclick = scan;
   $('merge-preview-btn').onclick = () => doPreview().catch(e => { $('merge-preview').innerHTML = '❌ ' + esc(errText(e)); st.running = false; refreshButtons(); });
   $('merge-run-btn').onclick = () => runAll().catch(e => { toast('❌ ' + errText(e), 4000); st.running = false; refreshButtons(); });
-  $('mg-file-chk').addEventListener('change', invalidate);
+  $('mg-athelyez').checked = (env.lsGet ? env.lsGet('ck_mg_athelyez', '1') : '1') === '1';
+  $('mg-athelyez').addEventListener('change', () => { lsSet('ck_mg_athelyez', $('mg-athelyez').checked ? '1' : '0'); });
   $('mg-prim-own').addEventListener('change', invalidate);
   $('mg-prim-other').addEventListener('change', invalidate);
   $('merge-dir').addEventListener('input', invalidate);
