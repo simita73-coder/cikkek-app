@@ -964,6 +964,9 @@ public class CikkPlugin extends Plugin {
         r.put("pontosEngedely", GyujtoRiaszto.pontosEngedve(getContext()));   // v1.6.2
         r.put("riasztasSzolt", sp.getLong("riasztasSzolt", 0));
         r.put("pontos", sp.getBoolean("pontos", false));
+        r.put("kimaradt", sp.getString("kimaradt", ""));           // v1.11: a legutóbbi kimaradás (idő, körök, ok)
+        r.put("kimaradtIdo", sp.getLong("kimaradtIdo", 0));
+        r.put("gyarto", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER);
         return r;
     }
 
@@ -992,6 +995,15 @@ public class CikkPlugin extends Plugin {
             if (sp.getBoolean("be", false) && !sp.getBoolean("pontos", false) && GyujtoRiaszto.pontosEngedve(getContext())
                     && !GyujtoWorker.FUT.get()) {
                 GyujtoWorker.utemez(getContext(), false);
+            }
+            // v1.11: ha egy kör kimaradt (és az őrszem sem pótolta), az app megnyitásakor pótol
+            if (GyujtoWorker.potlasKell(sp)) {
+                GyujtoWorker.kimaradtNaplo(getContext(), sp, "az app megnyitásakor");
+                try {
+                    GyujtoSzolgaltatas.indit(getContext(), "potlas");
+                } catch (Exception e) {
+                    GyujtoRiaszto.kor(getContext(), "potlas");
+                }
             }
             call.resolve(gyujtoAllapotObj());
         } catch (Exception e) {

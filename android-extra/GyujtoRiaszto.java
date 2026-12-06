@@ -26,6 +26,8 @@ import androidx.work.WorkManager;
  *
  * Ugyanez a fogadó állítja vissza az ébresztőt újraindítás, app-frissítés és óraállítás után.
  * Ha valamiért mégis kimaradna egy kör, az őrszem (óránkénti WorkManager-munka) pótolja.
+ * v1.11: az ébresztő a kört előtér-szolgáltatásként indítja (GyujtoSzolgaltatas); a kimaradt kör oka a naplóba kerül,
+ * és az app megnyitásakor is pótol.
  * Ha a pontos riasztás nem engedélyezett, pontatlan (de mélyalvásban is működő) ébresztővel megy.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
@@ -43,8 +45,15 @@ public class GyujtoRiaszto extends BroadcastReceiver {
             return;
         }
         if (AKCIO.equals(a)) {
-            sp.edit().putLong("riasztasSzolt", System.currentTimeMillis()).apply();
-            kor(ctx, "idozitett");
+            sp.edit().putLong("riasztasSzolt", System.currentTimeMillis()).remove("riasztasHiba").apply();
+            // v1.11: közvetlenül előtér-szolgáltatásként (a WorkManager-munkát a gyártói energiakezelés visszatarthatja);
+            // ha a rendszer ezt nem engedi, marad a háttérmunka, és az ok a naplóba kerül, ha a kör kimarad
+            try {
+                GyujtoSzolgaltatas.indit(ctx, "idozitett");
+            } catch (Exception e) {
+                sp.edit().putString("riasztasHiba", "az előtér-szolgáltatás nem indult (" + Gyujto.rovid(e) + ")").apply();
+                kor(ctx, "idozitett");
+            }
         }
         // minden esetben (ébresztő, újraindítás, frissítés, óraállítás): a következő ébresztő
         GyujtoWorker.utemez(ctx, false);

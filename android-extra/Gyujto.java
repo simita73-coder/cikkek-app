@@ -771,6 +771,59 @@ public final class Gyujto {
     }
 
     /** A cikk domainje a bookmarks.domain mezőhöz (kisbetű, "www." nélkül). */
+    // ── v1.12: domain-álnevek – ugyanaz a cikk két címen; a fő alakra írjuk (így egy azonosítót kap) ──────
+    // A Hír-Radar v3.2 és a HunterBot v1.35 ugyanezt a listát használja. Saját lista: Cikkek/domain_alias.txt.
+    static final String[][] ALAP_ALIASOK = {
+            {"borsonline.origo.hu", "www.borsonline.hu"}, {"borsonline.hu", "www.borsonline.hu"},
+            {"gsplus.hu", "www.pcwplus.hu"}, {"www.gsplus.hu", "www.pcwplus.hu"}, {"pcwplus.hu", "www.pcwplus.hu"},
+    };
+    private static volatile java.util.Map<String, String> aliasok = aliasTerkep(null);
+
+    /** A beépített lista + a domain_alias.txt sorai (forrás-host = fő-host; # megjegyzés). */
+    static java.util.Map<String, String> aliasTerkep(String szoveg) {
+        java.util.Map<String, String> a = new java.util.HashMap<>();
+        for (String[] x : ALAP_ALIASOK) {
+            a.put(x[0], x[1]);
+        }
+        if (szoveg != null) {
+            for (String sor : szoveg.split("\r?\n")) {
+                int h = sor.indexOf('#');
+                String t = (h >= 0 ? sor.substring(0, h) : sor).trim();
+                int e = t.indexOf('=');
+                if (e <= 0) {
+                    continue;
+                }
+                String k = t.substring(0, e).trim().toLowerCase(Locale.ROOT).replaceFirst("^https?://", "").replaceAll("/+$", "");
+                String v = t.substring(e + 1).trim().toLowerCase(Locale.ROOT).replaceFirst("^https?://", "").replaceAll("/+$", "");
+                if (!k.isEmpty() && !v.isEmpty() && !k.equals(v)) {
+                    a.put(k, v);
+                }
+            }
+        }
+        return a;
+    }
+
+    /** A domain_alias.txt beolvasása (a kör elején); ha nincs, a beépített lista marad. Visszaadja a darabszámot. */
+    public static int aliasBetolt(String szoveg) {
+        aliasok = aliasTerkep(szoveg);
+        return aliasok.size();
+    }
+
+    /** A webcím a fő alakjára (csak a host változik; a többi része marad). */
+    public static String alias(String url) {
+        if (url == null) {
+            return null;
+        }
+        java.util.regex.Matcher m = ALIAS_URL.matcher(url.trim());
+        if (!m.find()) {
+            return url;
+        }
+        String cel = aliasok.get(m.group(2).toLowerCase(Locale.ROOT));
+        return cel == null ? url : m.group(1) + cel + url.trim().substring(m.end(2));
+    }
+
+    private static final java.util.regex.Pattern ALIAS_URL = java.util.regex.Pattern.compile("^(https?://)([^/?#:@]+)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
     public static String domain(String url) {
         return cleanNetloc(url);
     }

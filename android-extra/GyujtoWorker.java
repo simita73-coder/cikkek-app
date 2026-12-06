@@ -92,9 +92,8 @@ public class GyujtoWorker extends Worker {
         if ("orszem".equals(indok)) {
             // v1.6.2: őrszem – ha az ébresztő valamiért nem szólt (a kör kimaradt), most pótolja; különben csak
             // ellenőrzi, hogy a következő ébresztő be van-e állítva
-            long kov = sp.getLong("kovetkezo", 0);
-            long most = System.currentTimeMillis();
-            if (kov > 0 && most > kov + ORSZEM_TURES_MS && sp.getLong("kezdet", 0) < kov - 60_000L && !FUT.get()) {
+            if (potlasKell(sp)) {
+                kimaradtNaplo(ctx, sp, "az őrszem (óránkénti háttérmunka)");     // v1.11: miért maradt ki
                 indok = "potlas";
             } else {
                 utemez(ctx, false);
@@ -106,7 +105,7 @@ public class GyujtoWorker extends Worker {
         }
         leallit = false;
         try {
-            kor(ctx, sp, indok);
+            korFuttat(ctx, sp, indok, this::isStopped);
         } catch (Exception e) {
             sp.edit().putBoolean("fut", false).putString("allapot", "❌ " + Gyujto.rovid(e)).apply();
         } finally {
@@ -115,9 +114,65 @@ public class GyujtoWorker extends Worker {
         return Result.success();
     }
 
+    // ── v1.11: a kimaradt körök felderítése és naplózása ─────────────────────────
+
+    interface Leallito {
+        boolean leallitva();
+    }
+
+    /** Kimaradt-e a legutóbbi esedékes kör (20 percnél többet késik, és azóta nem indult kör). */
+    static boolean potlasKell(SharedPreferences sp) {
+        long kov = sp.getLong("kovetkezo", 0);
+        return sp.getBoolean("be", false) && kov > 0 && System.currentTimeMillis() > kov + ORSZEM_TURES_MS
+                && sp.getLong("kezdet", 0) < kov - 60_000L && !FUT.get();
+    }
+
+    /** Egy szabad sor a gyűjtési naplóba (Naplok/gyujtes_ÉÉÉÉ-HH.txt). */
+    static void naploSor(Context ctx, SharedPreferences sp, String szoveg) {
+        try {
+            long t = System.currentTimeMillis();
+            NaploFajl.ir(NaploFajl.mappa(sp.getString("hrPath", "")), "gyujtes", t, NaploFajl.GYUJTES_FEJLEC,
+                    NaploFajl.ido(t, "yyyy-MM-dd HH:mm:ss") + " | " + szoveg);
+        } catch (Exception ignored) {
+            // a napló nem állíthatja meg a gyűjtést
+        }
+    }
+
+    /** Miért maradt ki: szólt-e az ébresztő, és ha igen, miért nem indult a kör. */
+    static String kimaradtOk(SharedPreferences sp, long kov) {
+        long szolt = sp.getLong("riasztasSzolt", 0);
+        if (szolt >= kov - 60_000L) {
+            String h = sp.getString("riasztasHiba", "");
+            return "az ébresztő szólt (" + NaploFajl.ido(szolt, "HH:mm:ss") + "), de a gyűjtés nem indult el"
+                    + (h.isEmpty() ? " (a rendszer visszatartotta a háttérmunkát)" : ": " + h);
+        }
+        return "az ébresztő nem szólt (a rendszer nem engedte felébredni az appot – energiakezelés?)";
+    }
+
+    /** v1.11: a kimaradt kör(ök) sora a naplóba + az appnak (⚙️ 📡). Egy kimaradáshoz csak egyszer ír. */
+    static void kimaradtNaplo(Context ctx, SharedPreferences sp, String honnan) {
+        long kov = sp.getLong("kovetkezo", 0);
+        if (kov <= 0 || sp.getLong("kimaradtNaplozva", 0) == kov) {
+            return;
+        }
+        long most = System.currentTimeMillis();
+        long lepes = Math.max(1, Math.min(12, sp.getInt("orak", 2))) * 3_600_000L;
+        StringBuilder idok = new StringBuilder();
+        int db = 0;
+        for (long t = kov; t <= most && db < 12; t += lepes, db++) {
+            idok.append(db == 0 ? "" : ", ").append(NaploFajl.ido(t, "HH:mm"));
+        }
+        String szoveg = "⚠️ KIMARADT " + db + " KÖR (" + idok + ") – ok: " + kimaradtOk(sp, kov) + " – pótlás most: " + honnan;
+        naploSor(ctx, sp, szoveg);
+        sp.edit().putLong("kimaradtNaplozva", kov)
+                .putString("kimaradt", NaploFajl.ido(most, "MM-dd HH:mm") + " · " + db + " kör (" + idok + ") · " + kimaradtOk(sp, kov))
+                .putLong("kimaradtIdo", most).apply();
+    }
+
     // ── egy kör ──────────────────────────────────────────────────────────────────
 
-    private void kor(Context ctx, SharedPreferences sp, String indok) throws Exception {
+    /** Egy gyűjtő kör (a WorkManager-munkából vagy – v1.11 – az előtér-szolgáltatásból). FUT-ot a hívó kezeli. */
+    static void korFuttat(Context ctx, SharedPreferences sp, String indok, Leallito kulso) throws Exception {
         final long t0 = System.currentTimeMillis();
         sp.edit().putBoolean("fut", true).putLong("kezdet", t0).putString("allapot", "Indul…").apply();
         JSObject k = new JSObject();
@@ -143,6 +198,12 @@ public class GyujtoWorker extends Worker {
             hiba = "Nincs hr.db: " + hrPath;
         } else {
             List<Gyujto.Forras> lista = Gyujto.beolvas(olvas(ff));
+            File af = new File(hf.getParentFile(), "domain_alias.txt");      // v1.12: domain-álnevek
+            try {
+                Gyujto.aliasBetolt(af.isFile() ? olvas(af) : null);
+            } catch (Exception ignored) {
+                Gyujto.aliasBetolt(null);
+            }
             SQLiteDatabase db = SQLiteDatabase.openDatabase(hrPath, null,
                     SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
             try {
@@ -166,7 +227,7 @@ public class GyujtoWorker extends Worker {
                             idokorlat[0] = true;
                             return true;
                         }
-                        return leallit || isStopped();
+                        return leallit || kulso.leallitva();
                     }
                 });
             } finally {
@@ -209,7 +270,7 @@ public class GyujtoWorker extends Worker {
         }
 
         if (sp.getBoolean("ertesites", true)) {
-            ertesit(ctx, ertesitesCim(o, hiba), ertesitesSzoveg(o, hiba, idokorlat[0]));
+            ertesit(ctx, ("potlas".equals(indok) ? "⚠️ Pótolt kör · " : "") + ertesitesCim(o, hiba), ertesitesSzoveg(o, hiba, idokorlat[0]));
         }
         JSObject v = new JSObject();
         v.put("osszesito", s.toString());
@@ -242,13 +303,14 @@ public class GyujtoWorker extends Worker {
                         + "SELECT ?, ?, ?, ?, ?, ?, ?, 'hr', ? WHERE NOT EXISTS (SELECT 1 FROM latott WHERE uid = ?)");
                 try {
                     for (Gyujto.Cikk c : cikkek) {
-                        String uid = Gyujto.uid(c.url);
+                        String url = Gyujto.alias(c.url);           // v1.12: domain-álnév (pl. borsonline.origo.hu → www.borsonline.hu)
+                        String uid = Gyujto.uid(url);
                         st.clearBindings();
                         st.bindString(1, uid);
-                        st.bindString(2, c.url);
+                        st.bindString(2, url);
                         st.bindString(3, c.cim);
                         st.bindString(4, c.rovat == null ? "" : c.rovat);
-                        st.bindString(5, Gyujto.domain(c.url));
+                        st.bindString(5, Gyujto.domain(url));
                         st.bindString(6, addDate);
                         st.bindString(7, c.pubDatum);
                         st.bindString(8, most);

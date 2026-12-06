@@ -748,6 +748,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <input type="text" id="gy-feeds-path" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
           <button class="big-btn2" id="gy-feeds-save">💾 Útvonal mentése</button>
           <div class="info">Soronként: <span class="mono">NÉV | webcím |</span> – például Solid Explorerrel szerkeszthető. Minden kör elején újra beolvassa; a # kezdetű sor megjegyzés.</div>
+          <div class="info">v1.12 – domain-álnevek: ha ugyanaz a cikk két címen jön (pl. <span class="mono">borsonline.origo.hu</span> és <span class="mono">www.borsonline.hu</span>), a gyűjtés a fő alakra írja, így nem lesz kétszer. Beépített: borsonline, gsplus → pcwplus. Saját sorok a Cikkek mappa <span class="mono">domain_alias.txt</span> fájljába: <span class="mono">forrás-host = fő-host</span> (ugyanaz a fájl, mint a laptop Cikkek_DB mappájában).</div>
         </div>
 
         <div class="section">
@@ -756,7 +757,8 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <button class="big-btn2" id="gy-akku">🔋 Akkumulátorkímélő alóli kivétel kérése</button>
           <button class="big-btn2" id="gy-pontos" style="display:none">⏰ Pontos időzítés engedélyezése</button>
           <button class="big-btn2" id="gy-appbeall">⚙️ Az app rendszerbeállításai</button>
-          <div class="info">Xiaomin (HyperOS) a rendszer a háttérmunkát késleltetheti vagy kihagyhatja. Az app rendszerbeállításaiban kapcsold be az „Automatikus indítás”-t, és az Akkumulátornál válaszd a „Nincs korlátozás”-t.</div>
+          <div class="info" id="gy-tipp">Néhány gyártó energiakezelése leállíthatja a háttérmunkát: az app rendszerbeállításaiban engedélyezd az automatikus indítást és a háttérben futást.</div>
+          <div class="info">v1.11: a kör előtér-szolgáltatásként fut (rövid „📡 Hír-gyűjtés…” értesítéssel). Ha egy kör mégis kimarad, az óránkénti őrszem vagy az app következő megnyitása pótolja, és a naplóba kerül, miért maradt ki.</div>
         </div>
       </div>
       <div class="set-page" data-page="tartalom">

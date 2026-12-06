@@ -169,6 +169,18 @@ export function createGyujtoTab(env) {
       `<br>Értesítés: ${all.ertesitesEngedely ? '✔ engedélyezve' : '✘ nincs engedélyezve'}` +
       (all.pontosEngedely === undefined ? '' : `<br>⏰ Pontos időzítés: ${all.pontosEngedely ? '✔ engedélyezve' : '✘ nincs engedélyezve (a kör néhány percet csúszhat)'}`);
     $('gy-pontos').style.display = all.pontosEngedely === false ? '' : 'none';
+    // v1.11: a legutóbbi kimaradt kör(ök) – 3 napig látszik
+    if (all.kimaradt && all.kimaradtIdo && Date.now() - all.kimaradtIdo < 3 * 86400e3) {
+      box.className = 'box no';
+      box.innerHTML += `<br>⚠️ Kimaradt: ${esc(all.kimaradt)}<br>(pótolva; a részletek a Naplok/gyujtes_….txt fájlban)`;
+    }
+    // v1.11: a tipp a telefon gyártója szerint
+    const gy = String(all.gyarto || '').toLowerCase();
+    $('gy-tipp').textContent = /honor|huawei/.test(gy)
+      ? 'Honoron (MagicOS) a rendszer a háttérmunkát leállíthatja. Beállítások → Akkumulátor → Alkalmazásindítás → Cikkek: az „Automatikus kezelés” KI, alatta mindhárom BE (automatikus indítás, másodlagos indítás, futás a háttérben). Alacsony töltöttségnél az energiatakarékos mód is leállíthatja a gyűjtést.'
+      : /xiaomi|redmi|poco/.test(gy)
+        ? 'Xiaomin (HyperOS) a rendszer a háttérmunkát késleltetheti vagy kihagyhatja. Az app rendszerbeállításaiban kapcsold be az „Automatikus indítás”-t, és az Akkumulátornál válaszd a „Nincs korlátozás”-t. A legutóbbi appok listájában a Cikkek kártyáját zárd le (lakat).'
+        : 'Néhány gyártó (Honor, Xiaomi, Samsung…) energiakezelése leállíthatja a háttérmunkát: az app rendszerbeállításaiban engedélyezd az automatikus indítást és a háttérben futást, az akkumulátornál a „Nincs korlátozás”-t.';
   }
 
   async function refresh() {

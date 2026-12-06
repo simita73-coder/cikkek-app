@@ -1,4 +1,4 @@
-# Cikkek – v1.10
+# Cikkek – v1.12
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -18,6 +18,7 @@ A fejléc 2. sorában a 📰 HR ▾ gombbal (lenyíló menü) lehet választani 
 | `src/alap-feeds.js` | az alap forráslista (az asztali Hír-Radar feeds.txt-je) – ebből készül a feeds.txt, ha nincs |
 | `android-extra/Gyujto.java` | 📡 a gyűjtő magja (Androidtól független): feeds.txt, letöltés, RSS/Atom, weboldal-kiolvasás (jsoup), rovat, uid |
 | `android-extra/GyujtoWorker.java` | 📡 a háttérmunka (WorkManager): időzítés, a cikkek írása a hr.db-be, értesítés |
+| `android-extra/GyujtoSzolgaltatas.java` | 📡 (v1.11) a gyűjtő kör előtér-szolgáltatásként – az ébresztő ezt indítja (a háttérmunkát a gyártói energiakezelés visszatarthatja) |
 | `android-extra/GyujtoRiaszto.java` | ⏰ a gyűjtés pontos időzítése (Android-ébresztő) és újraütemezése újraindítás / frissítés / óraállítás után |
 | `android-extra/NaploFajl.java` | 📄 a naplófájlok (`Cikkek/Naplok/`): gyűjtés körönként + napi összesítő, tartalomírás hibái |
 | `src/tartalom-ful.js` | 📝 a ⚙️ Tartalom fül: AI/modell/kulcs/ár, ▶ ⏸ ⏹, 🧪 próba, keret, szálak, témák, költség, legutóbbiak; 📝 a statisztika-sorban |
@@ -52,6 +53,7 @@ Norbi/Cikkek/
   rules.txt                   ← 💾 (nem kötelező) a süti-ablakok kattintási szabályai – a laptopos URL_to_MHTML-é (v1.9)
   reklam.txt                  ← 💾 (nem kötelező) saját reklámszűrő-lista, soronként egy domain (v1.9)
   MHTML/Proba/                ← 💾 a 🧪 próba-mentések
+  domain_alias.txt            ← (nem kötelező, v1.12) saját domain-álnevek: forrás-host = fő-host
   Triage/                     ← 🧭 profil_openai.txt, profil_claude.txt, profil_gemini.txt, szabalyaim.txt (v1.8)
   Mentes/                     ← napi automatikus mentés: hr, bm, naplo (fájlonként a legutóbbi 2)
 ```
@@ -290,6 +292,19 @@ valódi SQLite-tal (profil, javaslat, kérdés, AI kiesése, leállítás, megje
 v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, keretbeli gomb, takaró, görgetés, képek, MHTML).
 
 ## Verziók
+
+- **v1.12** – 🔗 domain-álnevek a gyűjtésben: ha ugyanaz a cikk két címen jön (borsonline.origo.hu = www.borsonline.hu,
+  gsplus.hu = www.pcwplus.hu), a fő alakra íródik, így egy azonosítót kap, és az összevonásnál nem lesz duplikátum.
+  Saját lista: `Cikkek/domain_alias.txt` (a laptopon `Cikkek_DB\domain_alias.txt`) – a Hír-Radar v3.2 és a HunterBot
+  v1.35 ugyanígy dolgozik. A már meglévő cikkekhez nem nyúl. A Hír-Radar v3.2 időbélyeges `hr_….db` csomagjait az
+  🔀 összevonás (v1.10) magától listázza, ha a hr.db van megnyitva.
+
+- **v1.11** – 📡 megbízhatóbb gyűjtés: az ébresztő a kört közvetlenül előtér-szolgáltatásként indítja (rövid
+  „📡 Hír-gyűjtés…” értesítéssel), nem háttérmunkaként (azt a Honor / Xiaomi energiakezelése órákig visszatarthatja –
+  12-05-én négy kör maradt ki). Ha mégis kimarad egy kör, az őrszem vagy az app következő megnyitása pótolja, és a
+  gyűjtési naplóba kerül: „⚠️ KIMARADT n KÖR (időpontok) – ok: az ébresztő nem szólt / szólt, de … – pótlás most: …”.
+  A ⚙️ 📡 fülön 3 napig látszik a legutóbbi kimaradás; a háttérfutás tippje a telefon gyártója szerint (Honor, Xiaomi).
+  A pótolt kör értesítése „⚠️ Pótolt kör” címmel jön. Ha nincs net, 3 percig vár, utána a háttérmunkára bízza.
 
 - **v1.10** – 🔀 összevonás: a HunterBot időbélyeges csomagjai (`hb_ÉÉÉÉ-HH-NN_ÓÓPP.db`) magától a listában,
   egyszerre több is összevonható; utána a `beolvasva/` almappába kerülnek (kapcsolóval).

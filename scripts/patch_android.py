@@ -100,6 +100,19 @@ if "TartalomSzolgaltatas" not in text:
 """
     text = text.replace("</application>", service + "    </application>", 1)
 
+# v1.11: a gyűjtő kör előtér-szolgáltatása (az ébresztő indítja – a WorkManager-munkát a gyártói energiakezelés visszatarthatja)
+if "GyujtoSzolgaltatas" not in text:
+    service = f"""        <service
+            android:name="{app_id}.GyujtoSzolgaltatas"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="A felhasználó által beállított, időzített hírcsatorna-letöltés (néhány perc)" />
+        </service>
+"""
+    text = text.replace("</application>", service + "    </application>", 1)
+
 # v1.8: a Triage előtér-szolgáltatása (profil, AI-javaslatok, megjegyzések)
 if "TriageSzolgaltatas" not in text:
     service = f"""        <service
