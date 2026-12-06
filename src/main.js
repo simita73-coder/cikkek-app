@@ -11,6 +11,7 @@ import { createGyujtoTab } from './gyujto-ful.js';
 import { createTartalomTab } from './tartalom-ful.js';
 import { createTriageTab, illoSzabalyok, szabalyIndok, CSOPORT_NEV } from './triage-ful.js';
 import { ALAP_FEEDS } from './alap-feeds.js';
+import { createMhtml, mhtmlOsszegzes } from './mhtml.js';
 import { DATA_COLS, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
 import pkg from '../package.json';
 
@@ -267,6 +268,8 @@ function paintDbSwitch() {
   b.disabled = openDbs().length < 1;
   // 📚 BM-be küldés: HR és HB nézetben (v1.4), ha a bm.db is nyitva van
   $('export-btn').style.display = (act === 'hr' || act === 'hb') && DBS[act].open && DBS.bm.open ? '' : 'none';
+  // v1.9: 📝 tartalom és 💾 MHTML a látható cikkhez – minden nézetben
+  ['tart-btn', 'mhtml-btn'].forEach(i => { $(i).style.display = DBS[act].open ? '' : 'none'; });
   const d = DBS[act];
   setDbLabel(d.open ? `${DB_FILES[act]} · ${(d.size / 1048576).toFixed(d.size > 10485760 ? 0 : 1)} MB · ${openDbs().map(k => DB_FILES[k]).join(' + ')}` : 'Nincs megnyitott adatbázis');
 }
@@ -373,11 +376,11 @@ $('theme-btn').onclick = () => {
 
 // ── színek ──────────────────────────────────────────────────────────────────────
 // a keret-színeknél az üres érték = az alap (halvány, témától függő) keret
-const COLOR_DEFAULTS = { navIcon: '#9aa0b8', tagChip: '#9aa0b8', domainChip: '#4a9eff', dateChip: '#6b7289', titleColor: '#e8eaf0', urlColor: '#9aa0b8', statsColor: '#9aa0b8',
+const COLOR_DEFAULTS = { navIcon: '#9aa0b8', tagChip: '#9aa0b8', domainChip: '#4a9eff', dateChip: '#6b7289', mhtmlChip: '#14b8a6', titleColor: '#e8eaf0', urlColor: '#9aa0b8', statsColor: '#9aa0b8',
   btnBorder: '', actBorder: '', fieldBorder: '', boxBorder: '' };
-const COLOR_INPUT_MAP = { nav: 'navIcon', tag: 'tagChip', domain: 'domainChip', date: 'dateChip', title: 'titleColor', url: 'urlColor', stats: 'statsColor',
+const COLOR_INPUT_MAP = { nav: 'navIcon', tag: 'tagChip', domain: 'domainChip', date: 'dateChip', mhtml: 'mhtmlChip', title: 'titleColor', url: 'urlColor', stats: 'statsColor',
   btnb: 'btnBorder', actb: 'actBorder', fieldb: 'fieldBorder', boxb: 'boxBorder' };
-const CSS_VARS = { navIcon: '--nav-icon-color', tagChip: '--tag-chip-color', domainChip: '--domain-chip-color', dateChip: '--date-chip-color', titleColor: '--title-color', urlColor: '--url-color', statsColor: '--stats-color',
+const CSS_VARS = { navIcon: '--nav-icon-color', tagChip: '--tag-chip-color', domainChip: '--domain-chip-color', dateChip: '--date-chip-color', mhtmlChip: '--mhtml-chip-color', titleColor: '--title-color', urlColor: '--url-color', statsColor: '--stats-color',
   btnBorder: '--btn-border', actBorder: '--act-border', fieldBorder: '--field-border', boxBorder: '--box-border' };
 const PREV_DEFAULT = '#4a4f63';
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -545,7 +548,7 @@ $('ai-limit-apply').onclick = () => {
 
 // A ⚙️ Beállítások fülei (settings-tabs.js). Egy fül adatai akkor frissülnek, amikor megnyitod.
 function refreshTab(tab) {
-  if (tab === 'files') { refreshPerm(); refreshMhtmlSummary(); }
+  if (tab === 'files') { refreshPerm(); refreshMhtmlSummary(); mhtml.refresh(); }
   else if (tab === 'ai') { refreshBulk('del'); refreshBulk('read'); }
   else if (tab === 'del') { refreshDeletableCount(); refreshFixCount(); }
   else if (tab === 'naplo') naploTab.refresh();
@@ -1234,9 +1237,11 @@ let openTok = 0;
 async function refreshOpenBtn(r) {
   const t = ++openTok, b = $('act-open');
   b.textContent = '🌐'; b.title = 'Megnyitás a böngészőben'; b.classList.remove('offline');
+  $('card-mhtml').style.display = 'none';
   if (!r || !r.uid) return;
   const f = await findOffline([r.uid]);
   if (t !== openTok || !f[mhtmlIdOfUid(r.uid)]) return;
+  $('card-mhtml').style.display = '';                 // v1.9: „MHTML” buborék a dátum mellett
   b.textContent = '📄'; b.title = 'Rövid nyomás: offline (MHTML) · hosszú nyomás: web'; b.classList.add('offline');
 }
 // rövid nyomás: offline fájl (ha van), különben a böngésző · hosszú nyomás: mindig a web
@@ -1263,6 +1268,45 @@ $('act-open').onclick = async () => {
     }
     await NATIVE.openUrl({ url: r.url });
   } catch (e) { toast('❌ ' + errText(e), 4000); }
+};
+
+// ── v1.9: 📝 tartalom és 💾 MHTML a látható cikkhez (fejléc, 2. sor) ───────────
+const mhtml = createMhtml({ $, NATIVE, lsGet, lsSet, toast, esc, fmt, errText, getPath, rootDir, mhtmlIdOfUid, findOffline });
+async function frissitKartya(r) {                        // a cikk újraolvasása – ha még mindig ez látszik
+  const n = await getRecord(r.id, r.db);
+  if (n && cur && cur.id === r.id && cur.db === r.db) { Object.assign(cur, n); paintCard(cur); }
+}
+let tartFut = false;
+$('tart-btn').onclick = async () => {
+  const r = currentRec();
+  if (!r) { toast('Nincs cikk a képernyőn'); return; }
+  if (!r.url) { toast('⚠️ A cikknek nincs webcíme'); return; }
+  if (tartFut) { toast('⏳ Már készül egy tartalom'); return; }
+  const van = String(r.note || '').trim() !== '';
+  if (van && !confirm('Ennek a cikknek már van tartalma.\n\nÚjraírjam? (A régi összefoglaló helyére az új kerül, a címkék bővülnek.)')) return;
+  tartFut = true; $('tart-btn').classList.add('dolgozik');
+  toast('📝 Tartalom készül…', 180000);
+  try {
+    const e = await NATIVE.tartalomEgy({ path: getPath(r.db), id: Number(r.id), felulir: van });
+    if (e.ok) { toast(`✅ Tartalom kész${e.kategoria ? ' · ' + e.kategoria : ''}`, 3000); await frissitKartya(r); scheduleStats(0); }
+    else toast('❌ ' + (e.hiba || 'hiba'), 7000);
+  } catch (e) { toast('❌ ' + errText(e), 7000); }
+  finally { tartFut = false; $('tart-btn').classList.remove('dolgozik'); }
+};
+$('mhtml-btn').onclick = async () => {
+  const r = currentRec();
+  if (!r) { toast('Nincs cikk a képernyőn'); return; }
+  if (!r.url) { toast('⚠️ A cikknek nincs webcíme'); return; }
+  if (mhtml.fut()) { toast('⏳ Már fut egy MHTML mentés'); return; }
+  const meglevo = (await findOffline([r.uid]))[mhtmlIdOfUid(r.uid)] || null;
+  if (meglevo && !confirm('Ehhez a cikkhez már van MHTML.\n\nÚjra mentsem (a régi fájl helyére)?')) return;
+  $('mhtml-btn').classList.add('dolgozik');
+  try {
+    const e = await mhtml.mentCikk(r, { meglevo });
+    toast('💾 ' + mhtmlOsszegzes(e), e.ok ? 4000 : 8000);
+    if (e.ok && cur && cur.id === r.id && cur.db === r.db) refreshOpenBtn(cur);
+  } catch (e) { toast('❌ ' + errText(e), 7000); }
+  finally { $('mhtml-btn').classList.remove('dolgozik'); }
 };
 
 // ── 📄 MHTML-lista a Vivaldi MHTML Mentőnek ────────────────────────────────────
@@ -1412,11 +1456,37 @@ $('tags-save-btn').onclick = async () => {
 // pedig eltűnnek (karcsú soruk a naplóba kerül – mod = bm, forras = hr / hb –, az azonosítójuk a „látott” listára).
 // A forrás a megjelenített adatbázis: 📰 HR vagy 🏹 HB.
 const EXP_COND = "decision IN ('menteni', 'olvasni')";
-let expSrc = 'hr';
-$('export-btn').onclick = async () => {
+let expSrc = 'hr', expMode = 'kuld', expAllj = false;
+// v1.9: a 📚 gomb lenyíló menü: 📚 küldés · 📝 tartalom + küldés · 💾 MHTML + küldés
+const EXP_MENU = [['kuld', '📚 BM-be küldés', 'a 💙 és 📖 cikkek'], ['tartalom', '📝 Tartalom + küldés', 'ahol még nincs tartalom'], ['mhtml', '💾 MHTML + küldés', 'ahol még nincs MHTML']];
+function closeExpMenu() { $('exp-menu').classList.remove('show'); $('exp-menu-bg').classList.remove('show'); }
+function openExpMenu() {
+  const m = $('exp-menu');
+  m.innerHTML = EXP_MENU.map(([k, n, i]) => `<button data-exp="${k}"><span class="dm-n">${n}</span><span class="dm-i">${i}</span></button>`).join('');
+  m.querySelectorAll('button[data-exp]').forEach(btn => btn.addEventListener('click', () => { closeExpMenu(); openExport(btn.dataset.exp); }));
+  const r = $('export-btn').getBoundingClientRect();
+  m.classList.add('show'); $('exp-menu-bg').classList.add('show');
+  m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = (r.bottom + 6) + 'px';
+}
+$('export-btn').onclick = () => { if ($('exp-menu').classList.contains('show')) closeExpMenu(); else openExpMenu(); };
+$('exp-menu-bg').onclick = closeExpMenu;
+const EXP_GOMB = { kuld: '📚 Küldés indítása', tartalom: '📝 Tartalom, aztán 📚 küldés', mhtml: '💾 MHTML, aztán 📚 küldés' };
+/** A küldés előtt előkészítendő cikkek: 📝 ahol nincs tartalom · 💾 ahol nincs MHTML. */
+async function elokeszitendo(mode) {
+  const rows = (await q(expSrc, `SELECT id, uid, url, title, orig_title, pub_date, add_date, COALESCE(note, '') FROM bookmarks WHERE ${EXP_COND} AND COALESCE(url, '') <> '' ORDER BY id`))
+    .map(([id, uid, url, title, orig_title, pub_date, add_date, note]) => ({ id, uid, url, title: title || '', orig_title: orig_title || '', pub_date: pub_date || '', add_date: add_date || '', note }));
+  if (mode === 'tartalom') return rows.filter(r => !String(r.note).trim());
+  if (mode === 'mhtml') { const f = await findOffline(rows.map(r => r.uid)); return rows.filter(r => !f[mhtmlIdOfUid(r.uid)]); }
+  return [];
+}
+async function openExport(mode) {
+  expMode = mode || 'kuld';
   expSrc = act === 'hb' ? 'hb' : 'hr';
   if (!DBS[expSrc].open || !DBS.bm.open) { toast(`⚠️ A ${DB_FILES[expSrc]} és a bm.db is legyen megnyitva`); return; }
   $('exp-result').style.display = 'none'; $('exp-result').textContent = '';     // az előző küldés eredménye ne maradjon ott
+  $('exp-elotte').style.display = 'none'; $('exp-elotte').textContent = ''; $('exp-stop-btn').style.display = 'none';
+  $('exp-run-btn').textContent = EXP_GOMB[expMode];
   $('exp-run-btn').disabled = true;
   $('exp-summary').textContent = 'Számolás…';
   $('exp-src').textContent = DB_FILES[expSrc];
@@ -1429,13 +1499,55 @@ $('export-btn').onclick = async () => {
     $('exp-summary').innerHTML = `💙 Menteni: <b>${fmt(c.menteni[0])}</b> · 📖 Olvasni: <b>${fmt(c.olvasni[0])}</b>` +
       (c.menteni[1] + c.olvasni[1] ? ` · 🛡 védett: <b>${fmt(c.menteni[1] + c.olvasni[1])}</b>` : '') +
       `<br>Honnan: <b>${esc(DB_FILES[expSrc])}</b> · cél: <span class="mono">${esc(getPath('bm'))}</span>`;
+    if (n && expMode !== 'kuld') {
+      const k = await elokeszitendo(expMode);
+      $('exp-summary').innerHTML += `<br>${expMode === 'tartalom' ? '📝 Előtte tartalom' : '💾 Előtte MHTML'}: <b>${fmt(k.length)}</b> cikkhez (amelyikhez még nincs)`;
+    }
     $('exp-run-btn').disabled = !n;
     if (!n) $('exp-summary').innerHTML += '<br>Nincs küldhető cikk (💙 vagy 📖 jelölésű).';
   } catch (e) { $('exp-summary').textContent = '❌ ' + errText(e); }
-};
+}
+$('exp-stop-btn').onclick = () => { expAllj = true; $('exp-stop-btn').disabled = true; $('exp-stop-btn').textContent = '⏹ Megáll a mostani cikk után…'; };
+/** 📝 / 💾 a küldés előtt; hamis: a küldés elmarad (megállítva, vagy a kulcs / a net hibája miatt). */
+async function elokeszit(mode) {
+  const btn = $('exp-run-btn'), box = $('exp-elotte'), stop = $('exp-stop-btn');
+  const rows = await elokeszitendo(mode);
+  if (!rows.length) return true;
+  if (mode === 'mhtml' && mhtml.fut()) { toast('⏳ Már fut egy MHTML mentés'); return false; }
+  btn.disabled = true; expAllj = false;
+  stop.disabled = false; stop.textContent = '⏹ Megállítás (a küldés elmarad)'; stop.style.display = '';
+  box.style.display = ''; box.className = 'box';
+  const hibaLista = h => h.slice(0, 30).map(x => `<br>❌ ${esc(x.domain)} – ${esc(x.hiba)}`).join('') + (h.length > 30 ? `<br>… és még ${fmt(h.length - 30)}` : '');
+  try {
+    if (mode === 'mhtml') {
+      const s = await mhtml.mentTobb(rows, { allj: () => expAllj, halad: (i, n, r, l) => { box.innerHTML = `💾 ${fmt(i + 1)} / ${fmt(n)} · ${esc(domainOf(r.url))}<br>${esc(r.orig_title || r.title)}<br>${esc(l)}`; } });
+      box.className = 'box ' + (s.hibas ? 'no' : 'ok');
+      box.innerHTML = `💾 MHTML: ✅ <b>${fmt(s.ok)}</b> · ❌ <b>${fmt(s.hibas)}</b>` + (s.ok ? ` · összesen ${(s.bajt / 1048576).toFixed(1).replace('.', ',')} MB · átlag ${Math.round(s.ms / s.ok / 1000)} mp/cikk` : '') + hibaLista(s.hibak);
+      if (s.megallt) { box.innerHTML += '<br>⏹ Megállítva – a küldés elmaradt.'; return false; }
+      return true;
+    }
+    let ok = 0; const hibak = [];
+    for (let i = 0; i < rows.length; i++) {
+      if (expAllj) { box.className = 'box no'; box.innerHTML = `📝 Tartalom: ✅ <b>${fmt(ok)}</b> · ❌ <b>${fmt(hibak.length)}</b>${hibaLista(hibak)}<br>⏹ Megállítva – a küldés elmaradt.`; return false; }
+      const r = rows[i];
+      box.innerHTML = `📝 ${fmt(i + 1)} / ${fmt(rows.length)} · ${esc(domainOf(r.url))}<br>${esc(r.orig_title || r.title)}`;
+      let e;
+      try { e = await NATIVE.tartalomEgy({ path: getPath(expSrc), id: Number(r.id), felulir: false }); } catch (x) { e = { ok: false, hiba: errText(x) }; }
+      if (e.ok) { ok++; continue; }
+      hibak.push({ domain: domainOf(r.url), hiba: e.hiba || 'hiba' });
+      if (e.leallo || e.nincsNet) { box.className = 'box no'; box.innerHTML = `❌ ${esc(e.hiba)}<br>A tartalomírás leállt, a küldés elmaradt.`; return false; }
+    }
+    box.className = 'box ' + (hibak.length ? 'no' : 'ok');
+    box.innerHTML = `📝 Tartalom: ✅ <b>${fmt(ok)}</b> · ❌ <b>${fmt(hibak.length)}</b>${hibaLista(hibak)}`;
+    scheduleStats(0);
+    return true;
+  } catch (e) { box.className = 'box no'; box.textContent = '❌ ' + errText(e); return false; }
+  finally { stop.style.display = 'none'; btn.disabled = false; }
+}
 $('exp-run-btn').onclick = async () => {
   const btn = $('exp-run-btn'), out = $('exp-result');
   if (!needNaplo()) return;
+  if (expMode !== 'kuld' && !(await elokeszit(expMode))) return;
   btn.disabled = true; out.style.display = 'none';
   try {
     const cols = DATA_COLS;

@@ -1450,6 +1450,199 @@ public class CikkPlugin extends Plugin {
         }, "tartalom-proba").start();
     }
 
+    // ------------------------------------------------------------------ v1.9: 📝 egy cikk tartalma · 💾 MHTML a telefonon
+
+    /**
+     * 📝 Egy cikk tartalma (a 📝 Tartalom fül beállításaival), és beírás a cikkhez: path, id, felulir.
+     * felulir = false: csak az üres mezőket tölti ki (mint a futás); true: a meglévő tartalmat is cseréli.
+     */
+    @PluginMethod
+    public void tartalomEgy(PluginCall call) {
+        final String path = call.getString("path", "");
+        final Long idBe = call.getLong("id");
+        final boolean felulir = Boolean.TRUE.equals(call.getBoolean("felulir", false));
+        final Context ctx = getContext();
+        new Thread(() -> {
+            JSObject r = new JSObject();
+            try {
+                if (path == null || path.isEmpty() || !new File(path).isFile() || idBe == null) {
+                    call.reject("Nincs ilyen adatbázis vagy cikk");
+                    return;
+                }
+                SharedPreferences sp = TartalomSzolgaltatas.prefs(ctx);
+                Tartalom.Beallitas b = TartalomSzolgaltatas.beallitas(sp);
+                if (b.kulcs.isEmpty()) {
+                    call.reject("Nincs megadva API-kulcs ehhez: " + b.ai + " (⚙️ 📝 Tartalom fül)");
+                    return;
+                }
+                String url;
+                String cim;
+                String forras;
+                SQLiteDatabase db = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+                try {
+                    Cursor c = db.rawQuery("SELECT COALESCE(url, ''), COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(source, '') FROM bookmarks WHERE id = ?",
+                            new String[] {String.valueOf(idBe)});
+                    try {
+                        if (!c.moveToFirst()) {
+                            call.reject("A cikk már nincs az adatbázisban");
+                            return;
+                        }
+                        url = c.getString(0);
+                        cim = c.getString(1);
+                        forras = c.getString(2);
+                    } finally {
+                        c.close();
+                    }
+                    if (url.isEmpty()) {
+                        call.reject("A cikknek nincs webcíme");
+                        return;
+                    }
+                    r.put("ai", b.ai);
+                    r.put("modell", b.modell);
+                    double arBe = sp.getFloat("arBe", 0f);
+                    double arKi = sp.getFloat("arKi", 0f);
+                    long t0 = System.currentTimeMillis();
+                    Map<String, String> cmap = TartalomSzolgaltatas.cmapBetolt(ctx, path);
+                    try {
+                        Tartalom.Eredmeny e = Tartalom.feldolgoz(b, new TartalomSzolgaltatas.AndroidHalozat(ctx), url, cim, forras, cmap, null);
+                        long mikro = Tartalom.koltsegMikro(e.tokenBe, e.tokenKi, arBe, arKi);
+                        TartalomSzolgaltatas.Stat.hozzaad(1, 0, e.tokenBe, e.tokenKi, mikro);
+                        for (int prob = 0; ; prob++) {
+                            try {
+                                TartalomSzolgaltatas.Motor.irDb(db, cmap, idBe, e, null, felulir);
+                                break;
+                            } catch (android.database.sqlite.SQLiteDatabaseLockedException x) {
+                                if (prob >= 7) {
+                                    throw x;
+                                }
+                                Thread.sleep(2000);
+                            }
+                        }
+                        r.put("ok", true);
+                        r.put("kategoria", e.kategoria);
+                        r.put("cimkek", e.cimkek);
+                        r.put("osszefoglalo", e.osszefoglalo);
+                        r.put("mikro", mikro);
+                    } catch (Tartalom.VeglegesHiba e) {
+                        long mikro = Tartalom.koltsegMikro(e.tokenBe, e.tokenKi, arBe, arKi);
+                        TartalomSzolgaltatas.Stat.hozzaad(0, 1, e.tokenBe, e.tokenKi, mikro);
+                        r.put("ok", false);
+                        r.put("hiba", "HIBA: " + e.getMessage());
+                        r.put("mikro", mikro);
+                    } catch (Tartalom.AIHiba e) {
+                        r.put("ok", false);
+                        r.put("hiba", (e instanceof Tartalom.LealloHiba ? "⛔ " : "⚠️ AI-hiba: ") + e.getMessage());
+                        r.put("leallo", e instanceof Tartalom.LealloHiba);
+                    } catch (Tartalom.NincsNet e) {
+                        r.put("ok", false);
+                        r.put("hiba", "📡 Nincs internet: " + e.getMessage());
+                        r.put("nincsNet", true);
+                    }
+                    r.put("ms", System.currentTimeMillis() - t0);
+                } finally {
+                    db.close();
+                }
+                TartalomSzolgaltatas.Stat.ment(sp);
+                call.resolve(r);
+            } catch (Throwable e) {
+                call.reject("Belső hiba: " + TartalomSzolgaltatas.hibaSzoveg(e));
+            }
+        }, "tartalom-egy").start();
+    }
+
+    /**
+     * 💾 Egy oldal mentése MHTML-be a telefonon: url, dir, fajlnev (vagy id + datum + cim), rulesPath, reklamPath és a
+     * kapcsolók (varasMp, idokorlatMp, reklam, sutiSzolg, sutiGombok, tisztit, gorget, asztali, lathato).
+     * Közben „mhtml” eseményben jelzi a lépéseket.
+     */
+    @PluginMethod
+    public void mhtmlMent(PluginCall call) {
+        try {
+            String url = call.getString("url", "");
+            String dir = call.getString("dir", "");
+            if (url == null || !url.matches("(?i)^https?://.+")) {
+                call.reject("Érvénytelen webcím");
+                return;
+            }
+            if (dir == null || dir.isEmpty()) {
+                call.reject("Nincs megadva az MHTML mappa");
+                return;
+            }
+            String nev = call.getString("fajlnev", "");
+            if (nev == null || nev.isEmpty()) {
+                nev = MhtmlMento.fajlnev(call.getString("datum", ""), call.getString("cim", ""), call.getString("id", "x"), url);
+            }
+            MhtmlMento.Beall b = new MhtmlMento.Beall();
+            b.varasMs = (int) Math.round(Math.max(0, Math.min(60, call.getDouble("varasMp", 2.0))) * 1000);
+            b.idokorlatMs = (int) Math.round(Math.max(10, Math.min(300, call.getDouble("idokorlatMp", 45.0))) * 1000);
+            b.reklam = !Boolean.FALSE.equals(call.getBoolean("reklam", true));
+            b.sutiSzolg = Boolean.TRUE.equals(call.getBoolean("sutiSzolg", false));
+            b.sutiGombok = !Boolean.FALSE.equals(call.getBoolean("sutiGombok", true));
+            b.tisztit = !Boolean.FALSE.equals(call.getBoolean("tisztit", true));
+            b.gorget = !Boolean.FALSE.equals(call.getBoolean("gorget", true));
+            b.asztali = !Boolean.FALSE.equals(call.getBoolean("asztali", true));
+            b.lathato = Boolean.TRUE.equals(call.getBoolean("lathato", false));
+            String rp = call.getString("rulesPath", "");
+            String kp = call.getString("reklamPath", "");
+            List<MhtmlMento.Szabaly> sz = MhtmlMento.szabalyok(MhtmlMento.olvas(rp == null || rp.isEmpty() ? null : new File(rp)));
+            b.sajatReklam = MhtmlMento.domainLista(MhtmlMento.olvas(kp == null || kp.isEmpty() ? null : new File(kp)));
+            final File cel = new File(dir, nev);
+            final String dirKulcs = new File(dir).getAbsolutePath();
+            boolean ok = MhtmlMento.indit(getActivity(), b, sz, url, cel, lepes -> {
+                JSObject o = new JSObject();
+                o.put("lepes", lepes);
+                notifyListeners("mhtml", o);
+            }, e -> {
+                if (e.ok) {
+                    Matcher m = MHTML_ID.matcher(cel.getName());
+                    if (m.find()) {
+                        synchronized (this) {
+                            if (dirKulcs.equals(mhtmlRoot)) {
+                                mhtmlIdx.put(m.group(1), cel.getAbsolutePath());
+                            }
+                        }
+                    }
+                }
+                JSObject r = new JSObject();
+                r.put("ok", e.ok);
+                r.put("hiba", e.hiba);
+                r.put("fajl", e.fajl);
+                r.put("bajt", e.bajt);
+                r.put("ms", e.ms);
+                r.put("blokkolt", e.blokkolt);
+                r.put("kattintas", e.kattintas);
+                r.put("eltuntetett", e.eltuntetett);
+                r.put("http", e.http);
+                r.put("idokorlat", e.idokorlat);
+                r.put("naplo", e.naplo);
+                r.put("szabaly", MhtmlMento.illo(sz, MhtmlMento.hostOf(url)).size());
+                call.resolve(r);
+            });
+            if (!ok) {
+                call.reject("Már fut egy MHTML mentés");
+            }
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    /** A rules.txt állapota: van-e, hány szabály, mely domainekre. */
+    @PluginMethod
+    public void mhtmlSzabalyok(PluginCall call) {
+        String rp = call.getString("rulesPath", "");
+        File f = new File(rp == null ? "" : rp);
+        List<MhtmlMento.Szabaly> sz = MhtmlMento.szabalyok(MhtmlMento.olvas(f));
+        JSObject r = new JSObject();
+        r.put("van", f.isFile());
+        r.put("db", sz.size());
+        java.util.LinkedHashSet<String> d = new java.util.LinkedHashSet<>();
+        for (MhtmlMento.Szabaly x : sz) {
+            d.add(x.domain);
+        }
+        r.put("domainek", String.join(", ", d));
+        call.resolve(r);
+    }
+
     /** Véletlen, még feldolgozatlan (lehetőleg eldöntetlen) cikk: url, cím, forrás. */
     private static String[] probaCikk(String path, String cel) {
         if (path == null || path.isEmpty() || !new File(path).isFile()) {

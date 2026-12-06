@@ -1151,21 +1151,11 @@ public class TartalomSzolgaltatas extends Service {
                 + "orig_title = CASE WHEN TRIM(COALESCE(orig_title, '')) = '' THEN ? ELSE orig_title END, "
                 + "ai_status = 'OK', ai_date = ?, updated_at = ? WHERE id = ?";
 
-        /** Ha az app épp ír (zárolás), legfeljebb 8-szor újrapróbálja 2 mp-enként. */
-        boolean irProbal(long id, Tartalom.Eredmeny e, String hibaStatus) throws Exception {
-            for (int prob = 0; ; prob++) {
-                try {
-                    return ir(id, e, hibaStatus);
-                } catch (SQLiteDatabaseLockedException x) {
-                    if (prob >= 7) {
-                        throw x;
-                    }
-                    Thread.sleep(2000);
-                }
-            }
-        }
+        /** v1.9: ugyanez, de a meglévő tartalmat is felülírja (📝 egy cikkre, „újra” kérésre). */
+        static final String OK_SQL_FELULIR = OK_SQL.replace("note = CASE WHEN TRIM(COALESCE(note, '')) = '' THEN ? ELSE note END", "note = ?");
 
-        boolean ir(long id, Tartalom.Eredmeny e, String hibaStatus) {
+        /** Az eredmény (vagy a hiba) beírása; a 📝 egy-cikkes gomb is ezt használja (v1.9). */
+        static boolean irDb(SQLiteDatabase db, Map<String, String> cmap, long id, Tartalom.Eredmeny e, String hibaStatus, boolean felulir) {
             String ido = Gyujto.most("yyyy-MM-dd HH:mm:ss");
             String[] arg = {String.valueOf(id)};
             db.beginTransaction();
@@ -1183,7 +1173,7 @@ public class TartalomSzolgaltatas extends Service {
                 }
                 SQLiteStatement st;
                 if (e != null) {
-                    st = db.compileStatement(OK_SQL);
+                    st = db.compileStatement(felulir ? OK_SQL_FELULIR : OK_SQL);
                     st.bindString(1, e.kategoria);
                     st.bindString(2, Tartalom.mergeTags(ct, e.cimkek, cmap));
                     st.bindString(3, e.osszefoglalo);
@@ -1208,6 +1198,24 @@ public class TartalomSzolgaltatas extends Service {
             } finally {
                 db.endTransaction();
             }
+        }
+
+        /** Ha az app épp ír (zárolás), legfeljebb 8-szor újrapróbálja 2 mp-enként. */
+        boolean irProbal(long id, Tartalom.Eredmeny e, String hibaStatus) throws Exception {
+            for (int prob = 0; ; prob++) {
+                try {
+                    return ir(id, e, hibaStatus);
+                } catch (SQLiteDatabaseLockedException x) {
+                    if (prob >= 7) {
+                        throw x;
+                    }
+                    Thread.sleep(2000);
+                }
+            }
+        }
+
+        boolean ir(long id, Tartalom.Eredmeny e, String hibaStatus) {
+            return irDb(db, cmap, id, e, hibaStatus, false);
         }
 
         synchronized void naploIr(String jel, String cim, String info) {

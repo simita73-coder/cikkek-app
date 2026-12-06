@@ -1,4 +1,4 @@
-# Cikkek – v1.8
+# Cikkek – v1.9
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -26,6 +26,8 @@ A fejléc 2. sorában a 📰 HR ▾ gombbal (lenyíló menü) lehet választani 
 | `android-extra/Koteg.java` | 📦 a kötegelt mód magja (Androidtól független): kérések gyűjtése fájlba, küldés, állapot, eredmények, lemondás (Claude Message Batches API) |
 | `android-extra/Triage.java` | 🧭 a Triage magja (Androidtól független): AI-hívás rendszer-utasítással, 🧩 szabályfájl, hasonló döntések keresője, profil-kérések, besorolás, közös döntés, kérdés, új eset |
 | `android-extra/TriageSzolgaltatas.java` | 🧭 a futtató: előtér-szolgáltatás értesítéssel; 📊 profil, 🤖 javaslat (3 AI párhuzamosan), 🗒 megjegyzés; írás a hr / hb / bm / naplo fájlba |
+| `src/mhtml.js` | 💾 MHTML a telefonon: a ⚙️ 📂 Fájlok fül beállításai, 🧪 próba-mentés, egy és több cikk mentése, a fájlnév (a Vivaldi Mentőé) |
+| `android-extra/MhtmlMento.java` | 💾 a mentés: láthatatlan böngésző (WebView) asztali nézetben, rules.txt, süti-gombok, süti-sávok eltüntetése, görgetés, reklámszűrő, MHTML |
 | `android-extra/KotegWorker.java` | 📦 negyedóránként ellenőrzi a kötegeket (bezárt appnál is), és beírja a kész eredményt |
 | `www/tag_case_map.json` | a címke-szótár (a laptopos HunterBoté) – ha a Cikkek mappában is van ilyen, az az elsőbb |
 | `src/merge.js` | 🔀 összevonás egy másik ugyanilyen fájllal |
@@ -47,6 +49,9 @@ Norbi/Cikkek/
   MHTML/                      ← offline mentett cikkek (Vivaldi MHTML Mentő)
   Csere/                      ← 📥 telefonra_….db (Triage) és 📤 laptopnak_….db
   Csere/beolvasva/            ← a már beolvasott csomagok
+  rules.txt                   ← 💾 (nem kötelező) a süti-ablakok kattintási szabályai – a laptopos URL_to_MHTML-é (v1.9)
+  reklam.txt                  ← 💾 (nem kötelező) saját reklámszűrő-lista, soronként egy domain (v1.9)
+  MHTML/Proba/                ← 💾 a 🧪 próba-mentések
   Triage/                     ← 🧭 profil_openai.txt, profil_claude.txt, profil_gemini.txt, szabalyaim.txt (v1.8)
   Mentes/                     ← napi automatikus mentés: hr, bm, naplo (fájlonként a legutóbbi 2)
 ```
@@ -62,8 +67,14 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 - Alsó sor: 🌐/📄 megnyitás (rövid: offline MHTML, hosszú: web) · 🛡 · 📖 · 💙 · 🗑 · ✔ AI javaslatának elfogadása
 - 💾 Indoklás: már eldöntött cikknél csak az indoklást menti
 - Fejléc (v1.6): 1. sor a feliratok (Cikkek, verzió, fájl, méret), 2. sor a gombok: 📰 HR ▾ (adatbázis-választó
-  lenyíló menü) · ▲/▼ gombsorok · 🌙/☀️ · 📚 – a sor jobb oldalán hely marad az új gomboknak
-- 📚 (fejléc): a hr.db – HB nézetben a hb.db – 💙/📖 cikkeinek átküldése a bm.db-be
+  lenyíló menü) · ▲/▼ gombsorok · 🌙/☀️ · 📝 · 💾 · 📚 ▾
+- 📝 (v1.9): tartalom (AI-összefoglaló, kategória, címkék) a látható cikkhez, a 📝 Tartalom fül beállításaival – ha már
+  van, kérdez, és felülírja. 💾 (v1.9): MHTML mentés a látható cikkről (lásd lent). Mindkettő minden nézetben.
+- Kártya (v1.9): a dátum mellett „MHTML” buborék, ha van offline mentés (színe a 🎨 Kinézet fülön).
+- 📚 ▾ (fejléc): a hr.db – HB nézetben a hb.db – 💙/📖 cikkeinek átküldése a bm.db-be. v1.9: lenyíló menü:
+  📚 BM-be küldés · 📝 Tartalom + küldés (előbb tartalom, ahol még nincs) · 💾 MHTML + küldés (előbb MHTML, ahol még
+  nincs). Az előkészítés ⏹-mel megállítható (akkor a küldés elmarad); a hibás cikkek domainnel listázva. Ha a
+  tartalomírás kulcs- / egyenleg- / nethiba miatt áll le, a küldés elmarad. A hibás MHTML-ű cikk is átmegy.
 - Statisztika-sor: 📝 a futó tartalomírás kész cikkei · 📡 a legutóbbi gyűjtés (koppintásra a fülük nyílik)
 
 ## 🧠 Ellenőrzés
@@ -197,6 +208,27 @@ profilhoz (erősebb) és a besoroláshoz (olcsóbb).
 - **📈 Pontosság:** AI-nként mennyire egyezett a döntéseiddel, és milyen gyakran tért el a másik kettőtől.
 - Költség, napló, ⏹ leállítás; zárolt képernyővel is fut (értesítés).
 
+## 💾 MHTML a telefonon (v1.9)
+
+A laptopos URL_to_MHTML (Playwright) lépései Android-böngészővel (WebView – ugyanaz a Chromium-motor):
+betöltés asztali nézetben (1280×720) → várakozás (alap 2 mp) → a `rules.txt` illő sorai → az általános
+„Elfogadom / Mindet elfogadom…” gombok (ha a szabályok nem kattintottak) → a megmaradt süti- és adatvédelmi sávok,
+teljes képernyős takarók eltüntetése → lassú görgetés az aljáig (a később töltődő képekért) → mentés.
+A koppintás valódi érintés a megtalált gomb közepén; ha a gomb utána még látszik, JS-kattintás is.
+A fájl a `MHTML/` mappába kerül, a Vivaldi MHTML Mentő nevével (`dátum_cím_idHR<uid>_domain.mhtml`) – a 📄 gomb
+és a lista-módszer változatlanul működik. Ha már van, ugyanazt a fájlt írja felül.
+
+- **Beállítások** (⚙️ 📂 Fájlok): 🚫 reklámszűrő (be) · 🍪 süti-ablak szolgáltatók tiltása (ki) · 👆 általános
+  süti-gombok (be) · 🧹 süti-sávok eltüntetése (be) · ⬇ görgetés (be) · 🖥 asztali nézet (be) · 👁 látható mentés
+  (ki) · várakozás (0–60 mp) · időkorlát (10–300 mp; utána a betöltött részt menti).
+- **rules.txt** (a Cikkek mappában, a laptopos formátum): `domain | gomb szövege [| várakozás mp]` ·
+  `domain | coord | x, y` (asztali nézetben a laptoppal egyező) · `domain | delay | mp` · újdonság:
+  `domain | css | kijelölő` (az elemek eltávolítása). `#` = kikapcsolt sor.
+- **reklam.txt**: saját reklámszűrő-domainek, soronként egy. A beépített lista a nagy reklám- és mérőszolgáltatók.
+- **🧪 Próba-mentés**: tetszőleges webcím az `MHTML/Proba/` mappába; az eredmény (méret, idő, 🚫 letiltott kérés,
+  👆 kattintás, 🧹 eltüntetett elem) és „📋 Az utolsó mentés lépései” – a laptopos mentéssel való összevetéshez.
+- Egyszerre egy mentés fut; az oldal nem navigálhat el (a koppintás nem visz másik oldalra).
+
 ## 📓 Napló (naplo.db, v1.3)
 
 Minden eltávolított cikk (végleges törlés, AI-jóváhagyott törlés, 📚 BM-be küldés, duplikáció, összevonás)
@@ -251,8 +283,13 @@ A Java-rész (Tartalom, TartalomSzolgaltatas) a laptopon, Android nélkül is te
 (dátum, cím, témák, címkék, JSON), hamis hálózattal az AI-hibák, és a szolgáltatás teljes futása (keret, szünet, leállítás).
 v1.8: a Triage magja paritásban a laptopos triage2_core-ral (hasonlók, közös döntés), a TriageSzolgaltatas pedig
 valódi SQLite-tal (profil, javaslat, kérdés, AI kiesése, leállítás, megjegyzés).
+v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, keretbeli gomb, takaró, görgetés, képek, MHTML).
 
 ## Verziók
+
+- **v1.9** – 📝 tartalom és 💾 MHTML a látható cikkhez (a fejléc 2. sorában, minden nézetben); MHTML mentés a
+  telefonon (asztali nézet, rules.txt, süti-gombok, reklámszűrő, görgetés, 🧪 próba); 📚 ▾ lenyíló menü
+  (küldés · tartalom + küldés · MHTML + küldés); „MHTML” buborék a kártyán, a színe állítható.
 
 - **v1.8** – 🧭 Triage a telefonon: 📊 profil mind a négy fájlból, 🤖 AI-javaslatok (GPT, Claude, Gemini) választható
   célokra és szűrőkkel, ❓ kérdések a bizonytalan cikkeknél, 🧩 saját szabálytábla (szerkesztő, 📌 példa, automatikus

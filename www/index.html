@@ -22,7 +22,7 @@ button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;curs
   --nav-icon-color:#9aa0b8;
   --tag-chip-color:#9aa0b8;
   --domain-chip-color:#4a9eff;
-  --date-chip-color:#6b7289;
+  --date-chip-color:#6b7289;--mhtml-chip-color:#14b8a6;
   --title-color:#e8eaf0;
   --url-color:#9aa0b8;
   --stats-color:#9aa0b8;
@@ -42,7 +42,7 @@ body.light{
   --purple:#6b21a8;--purple2:#f3e8ff;
   --border:#d8d8e0;--border2:#c4c4cc;
   --nav-icon-color:#4a4a54;--tag-chip-color:#4a4a54;
-  --domain-chip-color:#1a6fd4;--date-chip-color:#888896;
+  --domain-chip-color:#1a6fd4;--date-chip-color:#888896;--mhtml-chip-color:#0d9488;
   --title-color:#1a1a1e;--url-color:#4a4a54;--stats-color:#4a4a54;
 }
 html,body{height:100%;overflow:hidden;background:var(--bg)}
@@ -57,15 +57,25 @@ body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:var(--txt)}
 #hdr-btns{display:flex;align-items:center;gap:6px}
 /* v1.6: az adatbázis-választó lenyíló menüje */
 #db-menu{position:fixed;z-index:60;background:var(--bg2);border:1px solid var(--border2);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.45);padding:4px;display:none;min-width:230px}
+#exp-menu{position:fixed;z-index:60;background:var(--bg2);border:1px solid var(--border2);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.45);padding:4px;display:none;min-width:230px}
 #db-menu.show{display:block}
+#exp-menu.show{display:block}
 #db-menu button{display:flex;align-items:center;gap:8px;width:100%;background:none;border:none;color:var(--txt);padding:11px 12px;border-radius:var(--r2);font-size:15px;text-align:left}
+#exp-menu button{display:flex;align-items:center;gap:8px;width:100%;background:none;border:none;color:var(--txt);padding:11px 12px;border-radius:var(--r2);font-size:15px;text-align:left}
 #db-menu button:active{background:var(--bg3)}
+#exp-menu button:active{background:var(--bg3)}
 #db-menu button.on{background:var(--blue3);color:var(--blue)}
+#exp-menu button.on{background:var(--blue3);color:var(--blue)}
 #db-menu button:disabled{opacity:.45}
+#exp-menu button:disabled{opacity:.45}
 #db-menu .dm-n{font-weight:600;flex-shrink:0}
+#exp-menu .dm-n{font-weight:600;flex-shrink:0}
 #db-menu .dm-i{font-size:11.5px;color:var(--txt3);margin-left:auto;white-space:nowrap}
+#exp-menu .dm-i{font-size:11.5px;color:var(--txt3);margin-left:auto;white-space:nowrap}
 #db-menu-bg{position:fixed;inset:0;z-index:59;display:none}
+#exp-menu-bg{position:fixed;inset:0;z-index:59;display:none}
 #db-menu-bg.show{display:block}
+#exp-menu-bg.show{display:block}
 .hb{background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.3));color:var(--txt);border-radius:var(--r2);padding:7px 10px;font-size:13px;font-weight:500;flex-shrink:0;white-space:nowrap}
 body.light .hb{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.25))}
 .hb.primary,body.light .hb.primary{background:var(--blue);border-color:var(--blue);color:#fff}
@@ -106,6 +116,9 @@ body.light #search-wrap{background:#fff;border-color:var(--field-border,rgba(0,0
 .card-domain-row{display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:nowrap;overflow:hidden}
 .domain-chip{font-size:12px;font-weight:700;color:var(--domain-chip-color);background:#000;border:1px solid var(--domain-chip-color);padding:4px 12px;border-radius:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px;flex-shrink:0}
 body.light .domain-chip{background:#fff}
+.mhtml-chip{font-size:12px;font-weight:700;color:var(--mhtml-chip-color);border:1px solid var(--mhtml-chip-color);padding:3px 10px;border-radius:12px;white-space:nowrap;flex-shrink:0}   /* v1.9 */
+#tart-btn.dolgozik,#mhtml-btn.dolgozik{opacity:.55;animation:ck-pulz 1.2s ease-in-out infinite}
+@keyframes ck-pulz{50%{opacity:.25}}
 .date-chip{font-size:12px;font-weight:600;color:var(--date-chip-color);border:1px solid var(--date-chip-color);padding:3px 10px;border-radius:12px;white-space:nowrap;flex-shrink:0}
 .card-status-icons{font-size:14px;margin-left:auto;white-space:nowrap;flex-shrink:0;letter-spacing:2px}
 #card-tags{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
@@ -383,11 +396,15 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
       <button class="hb sw-hr" id="db-switch" title="Adatbázis választása">📰 HR ▾</button>
       <button class="hb" id="toggle-rows-btn" title="Gombsorok elrejtése">▲</button>
       <button class="hb" id="theme-btn">🌙</button>
-      <button class="hb primary" id="export-btn" title="A 💙 és 📖 cikkek átküldése a bm.db-be">📚 <span id="exp-count">0</span></button>
+      <button class="hb" id="tart-btn" title="📝 Tartalom (AI-összefoglaló, címkék) ehhez a cikkhez">📝</button>
+      <button class="hb" id="mhtml-btn" title="💾 MHTML mentés erről a cikkről (offline olvasáshoz)">💾</button>
+      <button class="hb primary" id="export-btn" title="A 💙 és 📖 cikkek átküldése a bm.db-be">📚 <span id="exp-count">0</span> ▾</button>
     </div>
   </div>
   <div id="db-menu-bg"></div>
   <div id="db-menu"></div>
+  <div id="exp-menu-bg"></div>
+  <div id="exp-menu"></div>
 
   <!-- 1. gombsor: beállítások | visszavonás | rendezés | véletlen | rovat | hiányzó adat -->
   <div id="nav-row">
@@ -439,6 +456,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
       <div class="card-domain-row">
         <span class="domain-chip" id="card-domain">–</span>
         <span class="date-chip"   id="card-date">–</span>
+        <span class="mhtml-chip"  id="card-mhtml" style="display:none" title="Van offline (MHTML) mentés – a 📄 gomb nyitja">MHTML</span>
         <span class="card-status-icons" id="card-status-icons"></span>
       </div>
       <div id="card-tags" style="display:none"></div>
@@ -612,6 +630,8 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
     <div class="modal-body">
       <div class="box" id="exp-summary">–</div>
       <button class="big-btn" id="exp-run-btn">📚 Küldés indítása</button>
+      <div class="box" id="exp-elotte" style="display:none"></div>
+      <button class="big-btn2" id="exp-stop-btn" style="display:none">⏹ Megállítás (a küldés elmarad)</button>
       <div class="box" id="exp-result" style="display:none"></div>
       <p class="info">A(z) <b id="exp-src">hr.db</b> 💙 és 📖 cikkei átkerülnek a bm.db-be (döntéssel, indoklással, címkékkel, védelemmel, AI-adatokkal). Ha a cikk már megvan a bm.db-ben, nem lesz másolat: a döntés, a védelem és a címkék frissülnek. A forrásból a cikkek eltűnnek – a karcsú soruk a naplóba kerül, az azonosítójuk a „látott” listára, így egy összevonás sem hozza vissza őket. 📰 HR és 🏹 HB nézetben is működik.</p>
     </div>
@@ -658,6 +678,30 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <h3>💾 Biztonsági mentés</h3>
           <div class="check-row" style="border-bottom:none"><input type="checkbox" id="autobackup"><label for="autobackup" style="font-size:14px">Naponta egyszer automatikus mentés indításkor (hr.db, bm.db, naplo.db → Cikkek/Mentes, a legutóbbi 2 marad)</label></div>
           <button class="big-btn2" id="backup-now-btn">💾 Mentés most</button>
+        </div>
+
+        <div class="section">
+          <h3>💾 MHTML a telefonon (v1.9)</h3>
+          <div class="info">A fejléc 💾 gombja a látható cikket menti, a 📚 ▾ menü „💾 MHTML + küldés” pontja a BM-be menőket. Egy láthatatlan böngésző tölti be az oldalt, és ugyanabba a mappába, ugyanazzal a névvel menti, mint a Vivaldi MHTML Mentő – a 📄 gomb így megtalálja.</div>
+          <div class="check-row"><input type="checkbox" id="mh-reklam"><label for="mh-reklam" style="font-size:14px">🚫 Reklámszűrő – a reklám- és mérőszolgáltatók letiltása (kisebb fájl, kevesebb felugró; saját lista: Cikkek/reklam.txt, soronként egy domain)</label></div>
+          <div class="check-row"><input type="checkbox" id="mh-sutiSzolg"><label for="mh-sutiSzolg" style="font-size:14px">🍪 Süti-ablak szolgáltatók letiltása (OneTrust, Cookiebot, Didomi…) – van oldal, ami így meg sem jelenik: próbáld ki</label></div>
+          <div class="check-row"><input type="checkbox" id="mh-sutiGombok"><label for="mh-sutiGombok" style="font-size:14px">👆 Általános „Elfogadom / Mindet elfogadom” gombok megnyomása (ha a rules.txt nem kattintott)</label></div>
+          <div class="check-row"><input type="checkbox" id="mh-tisztit"><label for="mh-tisztit" style="font-size:14px">🧹 A megmaradt süti- és adatvédelmi sávok eltüntetése</label></div>
+          <div class="check-row"><input type="checkbox" id="mh-gorget"><label for="mh-gorget" style="font-size:14px">⬇ Lassú görgetés az oldal aljáig (a később töltődő képekért)</label></div>
+          <div class="check-row"><input type="checkbox" id="mh-asztali"><label for="mh-asztali" style="font-size:14px">🖥 Asztali nézet (1280×720, mint a laptopos programban – a rules.txt koordinátái így egyeznek)</label></div>
+          <div class="check-row"><input type="checkbox" id="mh-lathato"><label for="mh-lathato" style="font-size:14px">👁 Mentés közben látszik az oldal (kicsinyítve, a felület fölött)</label></div>
+          <div class="field-label">Várakozás a betöltés után (mp) – alap: 2</div>
+          <div class="stepper"><button data-mh="varasMp" data-d="-1">−</button><input type="number" id="mh-varasMp" class="txt-input" min="0" max="60" step="1" inputmode="numeric"><button data-mh="varasMp" data-d="1">+</button><button class="big-btn2 tt-ok" id="mh-ok-varasMp">✔ Alkalmaz</button></div>
+          <div class="field-label">Időkorlát a betöltésre (mp) – utána a már betöltött részt menti; alap: 45</div>
+          <div class="stepper"><button data-mh="idokorlatMp" data-d="-5">−</button><input type="number" id="mh-idokorlatMp" class="txt-input" min="10" max="300" step="5" inputmode="numeric"><button data-mh="idokorlatMp" data-d="5">+</button><button class="big-btn2 tt-ok" id="mh-ok-idokorlatMp">✔ Alkalmaz</button></div>
+          <div class="box" id="mh-rules">–</div>
+          <div class="field-label">🧪 Próba-mentés (az MHTML/Proba mappába, nem kerül cikkhez)</div>
+          <input type="url" id="mh-proba-url" class="txt-input mono" placeholder="https://…" autocapitalize="off" autocomplete="off" spellcheck="false">
+          <button class="big-btn2" id="mh-proba-btn">🧪 Próba-mentés</button>
+          <div class="box" id="mh-eredmeny" style="display:none"></div>
+          <button class="big-btn2" id="mh-proba-nyit" style="display:none">📄 Megnyitás</button>
+          <details><summary style="font-size:13px;color:var(--txt3);padding:6px 0">📋 Az utolsó mentés lépései</summary><pre id="mh-naplo" style="white-space:pre-wrap;font-size:11.5px;max-height:40vh;overflow:auto">–</pre></details>
+          <div class="info">rules.txt (a Cikkek mappában, a laptopos URL_to_MHTML formátuma): <span class="mono">domain | gomb szövege [| várakozás mp]</span> · <span class="mono">domain | coord | x, y</span> · <span class="mono">domain | delay | mp</span> · újdonság: <span class="mono">domain | css | kijelölő</span> (az elemek eltávolítása). # = kikapcsolt sor.</div>
         </div>
 
         <div class="section">
@@ -1020,6 +1064,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <div class="color-row"><label>Címke chipek keret+betű</label><input type="text" id="col-tag"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-tag"></div></div>
           <div class="color-row"><label>Rovat chip keret+betű</label><input type="text" id="col-domain" class="hex-input" placeholder="#4a9eff"><div class="col-preview" id="prev-domain"></div></div>
           <div class="color-row"><label>Dátum chip keret+betű</label><input type="text" id="col-date"   class="hex-input" placeholder="#6b7289"><div class="col-preview" id="prev-date"></div></div>
+          <div class="color-row"><label>MHTML chip keret+betű</label><input type="text" id="col-mhtml" class="hex-input" placeholder="#14b8a6"><div class="col-preview" id="prev-mhtml"></div></div>
           <div class="color-row"><label>Cím betűszíne</label><input type="text" id="col-title"  class="hex-input" placeholder="#e8eaf0"><div class="col-preview" id="prev-title"></div></div>
           <div class="color-row"><label>URL szín</label><input type="text" id="col-url"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-url"></div></div>
           <div class="color-row"><label>Számok színe<br><small style="color:var(--txt3)">Statisztika sáv</small></label><input type="text" id="col-stats"  class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-stats"></div></div>
