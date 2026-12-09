@@ -1,4 +1,4 @@
-# Cikkek – v1.12
+# Cikkek – v1.13
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -64,6 +64,9 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 - Felső sor: ⚙️ beállítások · ↩ visszavonás · ⬇/⬆ dátum · 🔀 véletlen · 📁 rovat (BM-nél kategória) · ❓ hiányzó adat
 - ❓ Hiányzó adat szűrő: nincs címke / nincs AI jegyzet / nincs cím (vagy csak az URL) / nincs dátum (vagy 1900, 1970) /
   nincs rovat; VAGY / ÉS. Az épp kiválasztott módra rakódik rá; a törlésre jelölteket csak a 🗑 módban mutatja.
+  v1.13: 🔁 Fordítva kapcsoló – „csak ahol MEGVAN” (Van címke / Van tartalom / …; a ❓ gomb ilyenkor a saját,
+  állítható színét kapja); 📦 csak a kötegben várók (még nem jöttek vissza); 🕒 a legfrissebb tartalom elöl
+  (a tartalomírás ideje, `ai_date` szerint – a ⬆⬇🔀 helyett, amíg be van kapcsolva).
 - 🔍 Miben: cím, címkék (alap), rovat, domain, dátum, URL, AI jegyzet, teljes szó – a bejelölés megmarad
 - Módok: 🧠 Ellenőrzés · 🛡 védett · 💙 menteni · 📖 olvasni · 🗑 törölni · ✨ mind (új + 💙 + 📖)
 - Alsó sor: 🌐/📄 megnyitás (rövid: offline MHTML, hosszú: web) · 🛡 · 📖 · 💙 · 🗑 · ✔ AI javaslatának elfogadása
@@ -292,6 +295,14 @@ valódi SQLite-tal (profil, javaslat, kérdés, AI kiesése, leállítás, megje
 v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, keretbeli gomb, takaró, görgetés, képek, MHTML).
 
 ## Verziók
+
+- **v1.13** – ❓ fordítva: a Hiányzó adat szűrő „🔁 Fordítva: csak ahol MEGVAN” kapcsolóval (pl. 🤖 Van tartalom –
+  a kötegből visszajött cikkek ellenőrzéséhez), 📦 csak a kötegben várók, 🕒 a legfrissebb tartalom elöl;
+  a fordított ❓ gomb színe a 🎨 Színeknél állítható.
+
+- **v1.12.1** – javítás: a 📝 gomb (és a 📚 ▾ „tartalom + küldés”) minden cikknél „Nincs ilyen adatbázis vagy cikk”
+  hibát adott – a cikk-azonosító kis számként (Integer) érkezett a natív oldalra, amit a `getLong` nem olvasott be.
+  A hibaüzenet most szétválik: „Nem találom az adatbázist: …” / „Hibás cikk-azonosító”.
 
 - **v1.12** – 🔗 domain-álnevek a gyűjtésben: ha ugyanaz a cikk két címen jön (borsonline.origo.hu = www.borsonline.hu,
   gsplus.hu = www.pcwplus.hu), a fő alakra íródik, így egy azonosítót kap, és az összevonásnál nem lesz duplikátum.

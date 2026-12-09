@@ -90,6 +90,7 @@ body.light .nb{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22))}
 .nb.on-amber  {background:var(--amber2); border-color:var(--amber); color:var(--amber)!important}
 .nb.on-red    {background:var(--red2);   border-color:var(--red);   color:var(--red)!important}
 .nb.on-purple {background:var(--purple2);border-color:var(--purple);color:var(--purple)!important}
+.nb.on-inv    {border-color:var(--miss-inv-color,#4acd8d);color:var(--miss-inv-color,#4acd8d)!important;box-shadow:inset 0 0 0 1px var(--miss-inv-color,#4acd8d)}
 .nb:active{opacity:.7;transform:scale(.95)}
 .nb.mb{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0;padding:10px 1px 8px}
 .mb .mi{font-size:19px;line-height:1}
@@ -510,17 +511,21 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 <!-- ❓ HIÁNYZÓ ADAT SZŰRŐ MODAL -->
 <div class="modal-overlay" id="miss-modal-overlay">
   <div class="modal">
-    <div class="modal-hdr"><h2>❓ Hiányzó adat szűrő</h2><button class="modal-close" data-close="miss-modal-overlay">✕</button></div>
+    <div class="modal-hdr"><h2 id="ms-head">❓ Hiányzó adat szűrő</h2><button class="modal-close" data-close="miss-modal-overlay">✕</button></div>
     <div class="modal-body" style="gap:0">
-      <p class="info" style="margin:0 0 6px">Jelöld be, melyik adat hiányzik (üres) a keresett cikkekből. Az épp kiválasztott módra (✨ 💙 📖 🛡 …) rakódik rá. A törlésre jelölteket nem mutatja (csak a 🗑 módban).</p>
-      <div class="check-row"><input type="checkbox" id="ms-tags"><label for="ms-tags">🏷 Nincs címke</label></div>
-      <div class="check-row"><input type="checkbox" id="ms-note"><label for="ms-note">🤖 Nincs tartalom (AI jegyzet)</label></div>
-      <div class="check-row"><input type="checkbox" id="ms-title"><label for="ms-title">📰 Nincs cím <small style="color:var(--txt3)">(vagy csak az URL)</small></label></div>
-      <div class="check-row"><input type="checkbox" id="ms-date"><label for="ms-date">📅 Nincs dátum <small style="color:var(--txt3)">(vagy 1900 / 1970)</small></label></div>
+      <div class="check-row"><input type="checkbox" id="ms-inv"><label for="ms-inv"><b>🔁 Fordítva: csak ahol MEGVAN</b></label></div>
+      <p class="info" id="ms-info" style="margin:6px 0 6px">Jelöld be, melyik adat hiányzik (üres) a keresett cikkekből. Az épp kiválasztott módra (✨ 💙 📖 🛡 …) rakódik rá. A törlésre jelölteket nem mutatja (csak a 🗑 módban).</p>
+      <div class="check-row"><input type="checkbox" id="ms-tags"><label for="ms-tags" id="ms-tags-lbl">🏷 Nincs címke</label></div>
+      <div class="check-row"><input type="checkbox" id="ms-note"><label for="ms-note" id="ms-note-lbl">🤖 Nincs tartalom (AI jegyzet)</label></div>
+      <div class="check-row"><input type="checkbox" id="ms-title"><label for="ms-title" id="ms-title-lbl">📰 Nincs cím <small style="color:var(--txt3)">(vagy csak az URL)</small></label></div>
+      <div class="check-row"><input type="checkbox" id="ms-date"><label for="ms-date" id="ms-date-lbl">📅 Nincs dátum <small style="color:var(--txt3)">(vagy 1900 / 1970)</small></label></div>
       <div class="check-row" style="border-bottom:none"><input type="checkbox" id="ms-rovat"><label for="ms-rovat" id="ms-rovat-lbl">📁 Nincs rovat</label></div>
       <div class="field-label" style="margin:12px 0 2px">Több jelölésnél:</div>
-      <div class="check-row"><input type="radio" name="ms-mode" id="ms-or" value="or" checked><label for="ms-or">Legalább az egyik hiányzik (VAGY)</label></div>
-      <div class="check-row" style="border-bottom:none"><input type="radio" name="ms-mode" id="ms-and" value="and"><label for="ms-and">Mindegyik hiányzik (ÉS)</label></div>
+      <div class="check-row"><input type="radio" name="ms-mode" id="ms-or" value="or" checked><label for="ms-or" id="ms-or-lbl">Legalább az egyik hiányzik (VAGY)</label></div>
+      <div class="check-row" style="border-bottom:none"><input type="radio" name="ms-mode" id="ms-and" value="and"><label for="ms-and" id="ms-and-lbl">Mindegyik hiányzik (ÉS)</label></div>
+      <div class="field-label" style="margin:12px 0 2px">Kötegek, sorrend:</div>
+      <div class="check-row"><input type="checkbox" id="ms-koteg"><label for="ms-koteg">📦 Csak a kötegben várók <small style="color:var(--txt3)">(még nem jöttek vissza)</small></label></div>
+      <div class="check-row" style="border-bottom:none"><input type="checkbox" id="ms-fresh"><label for="ms-fresh">🕒 A legfrissebb tartalom elöl <small style="color:var(--txt3)">(a tartalomírás ideje szerint; a ⬆⬇🔀 helyett)</small></label></div>
     </div>
     <div class="modal-foot">
       <div class="info" id="ms-sum" style="font-size:12px"></div>
@@ -1067,6 +1072,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <div class="color-row"><label>Rovat chip keret+betű</label><input type="text" id="col-domain" class="hex-input" placeholder="#4a9eff"><div class="col-preview" id="prev-domain"></div></div>
           <div class="color-row"><label>Dátum chip keret+betű</label><input type="text" id="col-date"   class="hex-input" placeholder="#6b7289"><div class="col-preview" id="prev-date"></div></div>
           <div class="color-row"><label>MHTML chip keret+betű</label><input type="text" id="col-mhtml" class="hex-input" placeholder="#14b8a6"><div class="col-preview" id="prev-mhtml"></div></div>
+          <div class="color-row"><label>❓ gomb fordítva<br><small style="color:var(--txt3)">„csak ahol MEGVAN” szűrő</small></label><input type="text" id="col-minv" class="hex-input" placeholder="#4acd8d"><div class="col-preview" id="prev-minv"></div></div>
           <div class="color-row"><label>Cím betűszíne</label><input type="text" id="col-title"  class="hex-input" placeholder="#e8eaf0"><div class="col-preview" id="prev-title"></div></div>
           <div class="color-row"><label>URL szín</label><input type="text" id="col-url"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-url"></div></div>
           <div class="color-row"><label>Számok színe<br><small style="color:var(--txt3)">Statisztika sáv</small></label><input type="text" id="col-stats"  class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-stats"></div></div>

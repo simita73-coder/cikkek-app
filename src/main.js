@@ -50,8 +50,9 @@ let viewMode = 'all';                          // all | prot | saved | read | de
 const flt = { sel: new Set(), excl: false, onlyNew: false };
 const fltActive = () => flt.sel.size > 0 || flt.onlyNew;
 // ❓ Hiányzó adat szűrő: melyik adat hiányzik (f), VAGY / ÉS (and)
-const miss = { f: new Set(), and: false };
-const missActive = () => miss.f.size > 0;
+// v1.13: inv = fordítva (csak ahol MEGVAN) · koteg = csak a kötegben várók · fresh = a legfrissebb tartalom elöl
+const miss = { f: new Set(), and: false, inv: false, koteg: false, fresh: false };
+const missActive = () => miss.f.size > 0 || miss.koteg || miss.fresh;
 const MISS_KEYS = ['tags', 'note', 'title', 'date', 'rovat'];
 // 🧠 Ellenőrzés: kinek a döntése (ai = AI-javaslatos, még eldöntetlen | mine = már eldöntött), javaslat, %-tartomány…
 const tflt = { who: 'ai', sug: 'all', from: 0, to: 100, unsure: false, dec: new Set(), aiRel: 'all', noReason: false, pctSort: true };
@@ -376,11 +377,11 @@ $('theme-btn').onclick = () => {
 
 // ── színek ──────────────────────────────────────────────────────────────────────
 // a keret-színeknél az üres érték = az alap (halvány, témától függő) keret
-const COLOR_DEFAULTS = { navIcon: '#9aa0b8', tagChip: '#9aa0b8', domainChip: '#4a9eff', dateChip: '#6b7289', mhtmlChip: '#14b8a6', titleColor: '#e8eaf0', urlColor: '#9aa0b8', statsColor: '#9aa0b8',
+const COLOR_DEFAULTS = { navIcon: '#9aa0b8', tagChip: '#9aa0b8', domainChip: '#4a9eff', dateChip: '#6b7289', mhtmlChip: '#14b8a6', missInv: '#4acd8d', titleColor: '#e8eaf0', urlColor: '#9aa0b8', statsColor: '#9aa0b8',
   btnBorder: '', actBorder: '', fieldBorder: '', boxBorder: '' };
-const COLOR_INPUT_MAP = { nav: 'navIcon', tag: 'tagChip', domain: 'domainChip', date: 'dateChip', mhtml: 'mhtmlChip', title: 'titleColor', url: 'urlColor', stats: 'statsColor',
+const COLOR_INPUT_MAP = { nav: 'navIcon', tag: 'tagChip', domain: 'domainChip', date: 'dateChip', mhtml: 'mhtmlChip', minv: 'missInv', title: 'titleColor', url: 'urlColor', stats: 'statsColor',
   btnb: 'btnBorder', actb: 'actBorder', fieldb: 'fieldBorder', boxb: 'boxBorder' };
-const CSS_VARS = { navIcon: '--nav-icon-color', tagChip: '--tag-chip-color', domainChip: '--domain-chip-color', dateChip: '--date-chip-color', mhtmlChip: '--mhtml-chip-color', titleColor: '--title-color', urlColor: '--url-color', statsColor: '--stats-color',
+const CSS_VARS = { navIcon: '--nav-icon-color', tagChip: '--tag-chip-color', domainChip: '--domain-chip-color', dateChip: '--date-chip-color', mhtmlChip: '--mhtml-chip-color', missInv: '--miss-inv-color', titleColor: '--title-color', urlColor: '--url-color', statsColor: '--stats-color',
   btnBorder: '--btn-border', actBorder: '--act-border', fieldBorder: '--field-border', boxBorder: '--box-border' };
 const PREV_DEFAULT = '#4a4f63';
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -619,7 +620,13 @@ function searchFields() {
 }
 // ❓ a hiányzó adat feltétele (d = a szűrő vagy az ablak vázlata)
 function missClause(d = miss, db = act) {
-  if (!d.f.size) return null;
+  const parts = [];
+  if (d.f.size) parts.push(missFields(d, db));
+  if (d.koteg) parts.push("COALESCE(ai_status, '') LIKE 'KÖTEG%'");
+  return parts.length ? parts.join(' AND ') : null;
+}
+// a bejelölt mezők: hiányzik (alap) / megvan (inv = a feltétel tagadása)
+function missFields(d, db) {
   const T = "COALESCE(NULLIF(orig_title, ''), title, '')", D = "COALESCE(NULLIF(pub_date, ''), add_date, '')";
   const sql = {
     tags: "TRIM(COALESCE(custom_tags, '')) = ''",
@@ -628,7 +635,7 @@ function missClause(d = miss, db = act) {
     date: `(TRIM(${D}) = '' OR ${D} LIKE '1900-01-01%' OR ${D} LIKE '1970-01-01%')`,
     rovat: `TRIM(COALESCE(${rovatCol(db)}, '')) = ''`,
   };
-  return '(' + MISS_KEYS.filter(k => d.f.has(k)).map(k => sql[k]).join(d.and ? ' AND ' : ' OR ') + ')';
+  return '(' + MISS_KEYS.filter(k => d.f.has(k)).map(k => d.inv ? `NOT ${sql[k].startsWith('(') ? sql[k] : '(' + sql[k] + ')'}` : sql[k]).join(d.and ? ' AND ' : ' OR ') + ')';
 }
 // 🧠 Ellenőrzés: draft = a szűrőablak vázlata (élő darabszámhoz)
 function aiWhere(draft) {
@@ -678,8 +685,9 @@ async function loadRecords(focusId) {
   $('stat-pos').textContent = '⏳';
   const { where, params } = baseWhere();
   const pctOrder = viewMode === 'ai' && tflt.who === 'ai' && tflt.pctSort;
-  const order = pctOrder ? 'ORDER BY COALESCE(ai_score, 0) ASC, id' : sortMode === 'asc' ? 'ORDER BY add_date ASC' : sortMode === 'desc' ? 'ORDER BY add_date DESC' : '';
-  const shuffle = !pctOrder && sortMode === 'random';
+  const order = miss.fresh ? "ORDER BY COALESCE(ai_date, '') DESC, id DESC"
+    : pctOrder ? 'ORDER BY COALESCE(ai_score, 0) ASC, id' : sortMode === 'asc' ? 'ORDER BY add_date ASC' : sortMode === 'desc' ? 'ORDER BY add_date DESC' : '';
+  const shuffle = !miss.fresh && !pctOrder && sortMode === 'random';
   const text = $('search-input').value.trim();
   let res;
   try {
@@ -991,14 +999,41 @@ $('rovat-clear').onclick = () => { rovatDraft = new Set(); $('rovat-excl').check
 
 // ── ❓ hiányzó adat szűrő ────────────────────────────────────────────────────────
 let missSumTok = 0;
-function paintMissBtn() { $('btn-miss').className = 'nb' + (missActive() ? ' on' : ''); }
+function paintMissBtn() {
+  const b = $('btn-miss');
+  b.className = 'nb' + (!missActive() ? '' : miss.inv && miss.f.size ? ' on-inv' : ' on');
+  b.title = miss.inv && miss.f.size ? 'Megvan adat szűrő (fordított ❓)' : 'Hiányzó adat szűrő';
+}
 function readMissDraft() {
-  return { f: new Set(MISS_KEYS.filter(k => $('ms-' + k).checked)), and: $('ms-and').checked };
+  return { f: new Set(MISS_KEYS.filter(k => $('ms-' + k).checked)), and: $('ms-and').checked,
+    inv: $('ms-inv').checked, koteg: $('ms-koteg').checked, fresh: $('ms-fresh').checked };
+}
+// a feliratok a fordított módhoz igazodnak (Nincs … ↔ Van …)
+const MISS_LBL = {
+  tags: ['🏷 Nincs címke', '🏷 Van címke'], note: ['🤖 Nincs tartalom (AI jegyzet)', '🤖 Van tartalom (AI jegyzet)'],
+  title: ['📰 Nincs cím', '📰 Van cím'], date: ['📅 Nincs dátum', '📅 Van dátum'],
+  rovat: ['📁 Nincs ', '📁 Van '],
+};
+const MISS_SMALL = { title: ['(vagy csak az URL)', '(nem csak az URL)'], date: ['(vagy 1900 / 1970)', '(nem 1900 / 1970)'] };
+function paintMissLabels() {
+  const v = $('ms-inv').checked ? 1 : 0;
+  MISS_KEYS.forEach(k => {
+    const l = $('ms-' + k + '-lbl');
+    const txt = k === 'rovat' ? MISS_LBL.rovat[v] + (act === 'hr' ? 'rovat' : 'kategória') : MISS_LBL[k][v];
+    l.textContent = txt;
+    if (MISS_SMALL[k]) { const s = document.createElement('small'); s.style.color = 'var(--txt3)'; s.textContent = ' ' + MISS_SMALL[k][v]; l.appendChild(s); }
+  });
+  $('ms-or-lbl').textContent = v ? 'Legalább az egyik megvan (VAGY)' : 'Legalább az egyik hiányzik (VAGY)';
+  $('ms-and-lbl').textContent = v ? 'Mindegyik megvan (ÉS)' : 'Mindegyik hiányzik (ÉS)';
+  $('ms-head').textContent = v ? '❓ Megvan adat szűrő' : '❓ Hiányzó adat szűrő';
+  $('ms-info').textContent = v
+    ? 'Jelöld be, melyik adat MEGVAN (nem üres) a keresett cikkekben – pl. a kötegből visszajött tartalom ellenőrzéséhez. Az épp kiválasztott módra (✨ 💙 📖 🛡 …) rakódik rá. A törlésre jelölteket nem mutatja (csak a 🗑 módban).'
+    : 'Jelöld be, melyik adat hiányzik (üres) a keresett cikkekből. Az épp kiválasztott módra (✨ 💙 📖 🛡 …) rakódik rá. A törlésre jelölteket nem mutatja (csak a 🗑 módban).';
 }
 async function paintMissSum() {
   const tok = ++missSumTok;
   const d = readMissDraft();
-  if (!d.f.size) { $('ms-sum').textContent = 'Nincs bejelölve semmi → a szűrő kikapcsol.'; return; }
+  if (!d.f.size && !d.koteg && !d.fresh) { $('ms-sum').textContent = 'Nincs bejelölve semmi → a szűrő kikapcsol.'; return; }
   const w = baseWhere(true, d);
   try {
     const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${w.where.join(' AND ')}`, w.params);
@@ -1009,21 +1044,23 @@ $('btn-miss').onclick = () => {
   if (!DBS[act].open) { toast('⚠️ Nincs megnyitott adatbázis'); return; }
   MISS_KEYS.forEach(k => { $('ms-' + k).checked = miss.f.has(k); });
   $('ms-and').checked = miss.and; $('ms-or').checked = !miss.and;
-  $('ms-rovat-lbl').textContent = act === 'hr' ? '📁 Nincs rovat' : '📁 Nincs kategória';
+  $('ms-inv').checked = miss.inv; $('ms-koteg').checked = miss.koteg; $('ms-fresh').checked = miss.fresh;
+  paintMissLabels();
   $('ms-sum').textContent = '…';
   showModal('miss-modal-overlay');
   paintMissSum();
 };
 document.querySelectorAll('#miss-modal-overlay input').forEach(i => i.addEventListener('change', paintMissSum));
+$('ms-inv').addEventListener('change', paintMissLabels);
 async function applyMiss(d) {
-  miss.f = d.f; miss.and = d.and;
+  miss.f = d.f; miss.and = d.and; miss.inv = d.inv; miss.koteg = d.koteg; miss.fresh = d.fresh;
   closeModal('miss-modal-overlay'); paintMissBtn();
   lastAction = null; idx = 0;
   await loadRecords();
-  toast(missActive() ? `❓ ${fmt(allIds.length)} cikk` : '❓ Hiányzó adat szűrő kikapcsolva', 2000);
+  toast(missActive() ? `❓ ${miss.inv && miss.f.size ? 'Megvan: ' : ''}${fmt(allIds.length)} cikk` + (miss.fresh ? ' · 🕒 a legfrissebb tartalom elöl' : '') : '❓ Hiányzó adat szűrő kikapcsolva', 2000);
 }
 $('ms-apply').onclick = () => applyMiss(readMissDraft());
-$('ms-clear').onclick = () => applyMiss({ f: new Set(), and: miss.and });
+$('ms-clear').onclick = () => applyMiss({ f: new Set(), and: miss.and, inv: miss.inv, koteg: false, fresh: false });
 
 // ── 🧠 Ellenőrzés: belépés + szűrőablak ────────────────────────────────────────
 const TRI_DECS = ['menteni', 'olvasni', 'torolni'];

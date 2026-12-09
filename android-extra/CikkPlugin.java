@@ -1467,6 +1467,20 @@ public class CikkPlugin extends Plugin {
 
     // ------------------------------------------------------------------ v1.9: 📝 egy cikk tartalma · 💾 MHTML a telefonon
 
+    /** JS-szám → long. A Capacitor getLong csak Long-ot ad vissza, a kis számok viszont Integer-ként jönnek. */
+    static Long idOlvas(PluginCall call, String nev) {
+        JSObject d = call.getData();
+        return d == null ? null : idOlvas(d.opt(nev));
+    }
+
+    static Long idOlvas(Object o) {
+        if (o instanceof Number) return ((Number) o).longValue();
+        if (o instanceof String) {
+            try { return Long.parseLong(((String) o).trim()); } catch (NumberFormatException e) { return null; }
+        }
+        return null;
+    }
+
     /**
      * 📝 Egy cikk tartalma (a 📝 Tartalom fül beállításaival), és beírás a cikkhez: path, id, felulir.
      * felulir = false: csak az üres mezőket tölti ki (mint a futás); true: a meglévő tartalmat is cseréli.
@@ -1474,14 +1488,18 @@ public class CikkPlugin extends Plugin {
     @PluginMethod
     public void tartalomEgy(PluginCall call) {
         final String path = call.getString("path", "");
-        final Long idBe = call.getLong("id");
+        final Long idBe = idOlvas(call, "id");
         final boolean felulir = Boolean.TRUE.equals(call.getBoolean("felulir", false));
         final Context ctx = getContext();
         new Thread(() -> {
             JSObject r = new JSObject();
             try {
-                if (path == null || path.isEmpty() || !new File(path).isFile() || idBe == null) {
-                    call.reject("Nincs ilyen adatbázis vagy cikk");
+                if (path == null || path.isEmpty() || !new File(path).isFile()) {
+                    call.reject("Nem találom az adatbázist: " + path);
+                    return;
+                }
+                if (idBe == null) {
+                    call.reject("Hibás cikk-azonosító");
                     return;
                 }
                 SharedPreferences sp = TartalomSzolgaltatas.prefs(ctx);
