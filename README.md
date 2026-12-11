@@ -318,6 +318,9 @@ v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, ker
 
 ## Verziók
 
+- **v1.14.2** – javítás: a 💾 tömeges mentés nem indult el a telefonon (a 🌑 fekete lap a lap végén, az app.js után
+  állt, így induláskor még nem létezett). A gépi teszt most ezt is ellenőrzi.
+
 - **v1.14.1** – ha az app indításkor programhibán akad el, alul egy piros sáv kiírja, mi és hol (érintésre eltűnik);
   a 💾 tömeges mentés hibája már nem állítja meg az egész appot.
 

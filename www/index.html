@@ -1241,6 +1241,8 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 
 <div id="toast"></div>
 
+<!-- 🌑 fekete képernyő a tömeges MHTML-mentéshez (mhtml-tomeg.js) – az app.js ELŐTT kell lennie, különben induláskor még nincs meg -->
+<div id="mt-sotet-lap"><div id="mt-sotet-sor">💾</div></div>
 <!-- v1.14.1: ha az app indításkor elakad (JS-hiba), egy piros sáv kiírja, mi és hol – így látszik az oka -->
 <div id="js-hiba" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:2147483600;background:#7f1d1d;color:#fff;font:13px/1.35 monospace;padding:10px 12px;max-height:40vh;overflow:auto;white-space:pre-wrap" onclick="this.style.display='none'"></div>
 <script>
@@ -1252,7 +1254,5 @@ window.addEventListener('error', function (e) {
 });
 </script>
 <script src="app.js"></script>
-<!-- 🌑 fekete képernyő a tömeges MHTML-mentéshez (mhtml-tomeg.js) -->
-<div id="mt-sotet-lap"><div id="mt-sotet-sor">💾</div></div>
 </body>
 </html>
