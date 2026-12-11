@@ -1241,6 +1241,16 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 
 <div id="toast"></div>
 
+<!-- v1.14.1: ha az app indításkor elakad (JS-hiba), egy piros sáv kiírja, mi és hol – így látszik az oka -->
+<div id="js-hiba" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:2147483600;background:#7f1d1d;color:#fff;font:13px/1.35 monospace;padding:10px 12px;max-height:40vh;overflow:auto;white-space:pre-wrap" onclick="this.style.display='none'"></div>
+<script>
+window.addEventListener('error', function (e) {
+  var d = document.getElementById('js-hiba'); if (!d) return;
+  var hol = (e.filename || '').split('/').pop() + (e.lineno ? ':' + e.lineno + ':' + e.colno : '');
+  d.textContent = (d.textContent ? d.textContent + '\n' : '⚠️ Programhiba (érintsd meg a bezáráshoz – küldj róla képet):\n') + (e.message || e) + (hol ? '  @ ' + hol : '');
+  d.style.display = 'block';
+});
+</script>
 <script src="app.js"></script>
 <!-- 🌑 fekete képernyő a tömeges MHTML-mentéshez (mhtml-tomeg.js) -->
 <div id="mt-sotet-lap"><div id="mt-sotet-sor">💾</div></div>

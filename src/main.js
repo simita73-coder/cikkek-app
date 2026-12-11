@@ -1323,8 +1323,14 @@ $('act-open').onclick = async () => {
 // ── v1.9: 📝 tartalom és 💾 MHTML a látható cikkhez (fejléc, 2. sor) ───────────
 const mhtml = createMhtml({ $, NATIVE, lsGet, lsSet, toast, esc, fmt, errText, getPath, rootDir, mhtmlIdOfUid, findOffline });
 // v1.14: 💾 tömeges MHTML-mentés (⚙️ 💾 MHTML fül)
-const mhtTomeg = createMhtmlTomeg({ $, NATIVE, DBS, q, lsGet, lsSet, toast, esc, fmt, errText, getPath, rootDir, mhtml, mhtmlIdOfUid, stamp,
-  onKesz: () => refreshOpenBtn(currentRec()) });
+// (ha ez elakadna – pl. hiányzó elem a lapon –, a többi rész ettől még működjön)
+let mhtTomeg = { refresh() { $('mt-sum') && ($('mt-sum').textContent = '❌ A tömeges mentés nem indult el – lásd a piros sávot.'); }, paint() {}, fut: () => false };
+try {
+  mhtTomeg = createMhtmlTomeg({ $, NATIVE, DBS, q, lsGet, lsSet, toast, esc, fmt, errText, getPath, rootDir, mhtml, mhtmlIdOfUid, stamp,
+    onKesz: () => refreshOpenBtn(currentRec()) });
+} catch (e) {
+  setTimeout(() => { throw e; }, 0);           // a piros sávba (index.html) – az app többi része fut tovább
+}
 async function frissitKartya(r) {                        // a cikk újraolvasása – ha még mindig ez látszik
   const n = await getRecord(r.id, r.db);
   if (n && cur && cur.id === r.id && cur.db === r.db) { Object.assign(cur, n); paintCard(cur); }

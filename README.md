@@ -318,6 +318,9 @@ v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, ker
 
 ## Verziók
 
+- **v1.14.1** – ha az app indításkor programhibán akad el, alul egy piros sáv kiírja, mi és hol (érintésre eltűnik);
+  a 💾 tömeges mentés hibája már nem állítja meg az egész appot.
+
 - **v1.14** – 💾 új MHTML fül a beállításokban (ide költöztek az MHTML-beállítások és a 📄 lista): tömeges
   MHTML-mentés adatbázis-, állapot-, domain- és rovatszűrővel, körönkénti darabszámmal, sorrenddel, szünettel,
   leállási feltételekkel (töltő, akku, adatkeret), 🌑 OLED-kímélő fekete képernyővel, a hibásak újrapróbálásával és
