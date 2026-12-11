@@ -323,6 +323,21 @@ select.txt-input{appearance:auto}
 .st-tab{min-width:0;background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.28));color:var(--txt2);border-radius:var(--r2);padding:7px 2px 6px;display:flex;flex-direction:column;align-items:center;gap:4px}
 body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22))}
 .st-tab span{font-size:18px;line-height:1}
+.mt-row{display:flex;gap:6px;margin:4px 0 6px}
+.mt-btn{flex:1;min-width:0;background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.28));color:var(--txt);border-radius:var(--r2);padding:8px 4px;font-size:16px;display:flex;flex-direction:column;align-items:center;gap:3px}
+body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22))}
+.mt-btn small{font-size:11px;color:var(--txt3);white-space:nowrap}
+.mt-btn:disabled{opacity:.45}
+.mt-db.on[data-db="hr"]{border-color:var(--green);color:var(--green);background:var(--green2)}
+.mt-db.on[data-db="bm"]{border-color:var(--blue);color:var(--blue);background:var(--blue2)}
+.mt-db.on[data-db="hb"]{border-color:var(--amber);color:var(--amber);background:var(--amber2)}
+.mt-all.on{border-color:var(--blue);background:var(--blue2)}
+.mt-btn.on small{color:inherit}
+.mt-det{margin:6px 0;border:1px solid var(--border);border-radius:var(--r2);padding:6px 8px}
+.mt-det summary{font-size:14px;font-weight:600;padding:4px 0}
+.mt-lista{max-height:40vh;overflow:auto;margin:4px 0}
+#mt-sotet-lap{display:none;position:fixed;inset:0;background:#000;z-index:2147483000}
+#mt-sotet-sor{position:absolute;color:#3a3a3a;font-size:12px;max-width:90%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .st-tab small{font-size:11px;line-height:1;white-space:nowrap;letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .st-tab.on{background:var(--blue2);border-color:var(--blue);color:var(--blue)}
 .st-tab:active{opacity:.7}
@@ -652,6 +667,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
       <button class="st-tab" data-tab="files"><span>📂</span><small>Fájlok</small></button>
       <button class="st-tab" data-tab="gyujtes"><span>📡</span><small>Gyűjtés</small></button>
       <button class="st-tab" data-tab="tartalom"><span>📝</span><small>Tartalom</small></button>
+      <button class="st-tab" data-tab="mhtml"><span>💾</span><small>MHTML</small></button>
       <button class="st-tab" data-tab="ai"><span>🤖</span><small>AI</small></button>
       <button class="st-tab" data-tab="del"><span>🗑</span><small>Törlés</small></button>
       <button class="st-tab" data-tab="naplo"><span>📓</span><small>Napló</small></button>
@@ -685,9 +701,64 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <button class="big-btn2" id="backup-now-btn">💾 Mentés most</button>
         </div>
 
+      </div>
+      <div class="set-page" data-page="mhtml">
         <div class="section">
-          <h3>💾 MHTML a telefonon (v1.9)</h3>
-          <div class="info">A fejléc 💾 gombja a látható cikket menti, a 📚 ▾ menü „💾 MHTML + küldés” pontja a BM-be menőket. Egy láthatatlan böngésző tölti be az oldalt, és ugyanabba a mappába, ugyanazzal a névvel menti, mint a Vivaldi MHTML Mentő – a 📄 gomb így megtalálja.</div>
+          <h3>💾 Tömeges MHTML-mentés (v1.14)</h3>
+          <div class="field-label">1. Adatbázis</div>
+          <div class="mt-row">
+            <button class="mt-btn mt-db" data-db="hr">📰 HR<small id="mt-n-hr">–</small></button>
+            <button class="mt-btn mt-db" data-db="bm">📚 BM<small id="mt-n-bm">–</small></button>
+            <button class="mt-btn mt-db" data-db="hb">🏹 HB<small id="mt-n-hb">–</small></button>
+          </div>
+          <div class="field-label">2. Állapot – eldöntetlen cikket nem ment</div>
+          <div class="mt-row">
+            <button class="mt-btn mt-all" data-all="prot">🛡<small>védett</small></button>
+            <button class="mt-btn mt-all" data-all="read">📖<small>olvasni</small></button>
+            <button class="mt-btn mt-all" data-all="saved">💙<small>menteni</small></button>
+          </div>
+          <details class="mt-det"><summary>3. 🌐 Domainek <small id="mt-dom-sum" style="color:var(--txt3)"></small></summary>
+            <div id="mt-domainek" class="mt-lista"></div>
+            <button class="big-btn2" id="mt-dom-ki">✖ Domain-jelölések törlése</button>
+          </details>
+          <details class="mt-det"><summary>📁 Rovatok (az URL-ből) <small id="mt-rov-sum" style="color:var(--txt3)"></small></summary>
+            <input type="text" id="mt-rovat-szuro" class="txt-input" placeholder="🔍 szűrés, pl. tud" autocapitalize="off" autocomplete="off" spellcheck="false">
+            <div id="mt-rovatok" class="mt-lista"></div>
+            <button class="big-btn2" id="mt-rov-ki">✖ Rovat-jelölések törlése</button>
+          </details>
+          <div class="box" id="mt-sum" style="margin-top:8px">–</div>
+          <div class="field-label">4. Egy kör ennyi cikket mentsen</div>
+          <div class="stepper"><button data-mt="darab" data-d="-10">−</button><input type="number" id="mt-darab" class="txt-input" min="1" max="5000" step="1" inputmode="numeric" placeholder="db"><button data-mt="darab" data-d="10">+</button><button class="big-btn2 tt-ok" id="mt-ok-darab">✔ Alkalmaz</button></div>
+          <div class="check-row"><input type="checkbox" id="mt-felulir"><label for="mt-felulir" style="font-size:14px">♻️ A már meglévő MHTML-t is mentse újra (felülírja – pl. ha közben jobb rules.txt-szabály lett)</label></div>
+          <div class="field-label">Sorrend</div>
+          <div class="check-row"><input type="radio" name="mt-sorrend" id="mt-s-uj" value="uj"><label for="mt-s-uj" style="font-size:14px">⬇ A legújabb elöl</label></div>
+          <div class="check-row"><input type="radio" name="mt-sorrend" id="mt-s-regi" value="regi"><label for="mt-s-regi" style="font-size:14px">⬆ A legrégebbi elöl</label></div>
+          <div class="check-row" style="border-bottom:none"><input type="radio" name="mt-sorrend" id="mt-s-felvalt" value="felvalt"><label for="mt-s-felvalt" style="font-size:14px">🔀 Domainenként felváltva (kíméli az oldalakat)</label></div>
+          <div class="field-label">Szünet két cikk között (mp) – alap: 3</div>
+          <div class="stepper"><button data-mt="szunet" data-d="-1">−</button><input type="number" id="mt-szunet" class="txt-input" min="0" max="120" step="1" inputmode="numeric"><button data-mt="szunet" data-d="1">+</button><button class="big-btn2 tt-ok" id="mt-ok-szunet">✔ Alkalmaz</button></div>
+          <div class="field-label">Leállás</div>
+          <div class="check-row"><input type="checkbox" id="mt-toltes"><label for="mt-toltes" style="font-size:14px">🔌 Csak töltőn fusson</label></div>
+          <div class="check-row"><input type="checkbox" id="mt-akkuBe"><label for="mt-akkuBe" style="font-size:14px">🔋 Álljon meg, ha az akku ennyi % alá megy:</label></div>
+          <div class="stepper"><button data-mt="akku" data-d="-5">−</button><input type="number" id="mt-akku" class="txt-input" min="5" max="95" step="5" inputmode="numeric"><button data-mt="akku" data-d="5">+</button><button class="big-btn2 tt-ok" id="mt-ok-akku">✔ Alkalmaz</button></div>
+          <div class="check-row"><input type="checkbox" id="mt-adatBe"><label for="mt-adatBe" style="font-size:14px">📶 Adatkeret (MB) – a mentett fájlok összmérete alapján (becslés):</label></div>
+          <div class="stepper"><button data-mt="adat" data-d="-50">−</button><input type="number" id="mt-adat" class="txt-input" min="50" max="20000" step="50" inputmode="numeric"><button data-mt="adat" data-d="50">+</button><button class="big-btn2 tt-ok" id="mt-ok-adat">✔ Alkalmaz</button></div>
+          <div class="field-label">Futás közben, utána</div>
+          <div class="check-row"><input type="checkbox" id="mt-fekete"><label for="mt-fekete" style="font-size:14px">🌑 Fekete képernyő (OLED-kímélő: fekete lap, minimális fényerő, percenként máshová ugró halvány sor; érintésre visszajön)</label></div>
+          <div class="check-row"><input type="checkbox" id="mt-ujra"><label for="mt-ujra" style="font-size:14px">↻ A hibásakat a kör végén még egyszer megpróbálja</label></div>
+          <div class="check-row" style="border-bottom:none"><input type="checkbox" id="mt-hang"><label for="mt-hang" style="font-size:14px">🔔 A végén értesítés hanggal</label></div>
+          <button class="big-btn2" id="mt-elonezet">👁 Előnézet – mely cikkek jönnek</button>
+          <div class="box" id="mt-lista" style="display:none;max-height:45vh;overflow:auto"></div>
+          <button class="big-btn" id="mt-indit" disabled>▶ Indítás</button>
+          <button class="big-btn danger" id="mt-stop" style="display:none">⏹ Leállítás (az épp mentett cikk után)</button>
+          <div class="box" id="mt-allapot" style="display:none;white-space:pre-wrap"></div>
+          <button class="big-btn2" id="mt-sotet">🌑 Sötét képernyő most</button>
+          <div class="box" id="mt-eredmeny" style="display:none"></div>
+          <div class="info">Az app közben maradjon elöl (a fekete képernyő ezt kíméletesen megoldja). Az MHTML a Vivaldi MHTML Mentő nevével és helyére kerül, így a 📄 gomb megtalálja. A végleg hibásak listája (mhtml_hibak_….txt, a Cikkek mappában) ugyanolyan formátumú, mint a lenti „📄 Lista kiírása” – a laptopos MHTML-app betöltheti. Napló: Cikkek/Naplok/mhtml_ÉÉÉÉ-HH.txt.</div>
+        </div>
+
+        <div class="section">
+          <h3>⚙️ A mentés beállításai</h3>
+          <div class="info">A fejléc 💾 gombja a látható cikket menti, a 📚 ▾ menü „💾 MHTML + küldés” pontja a BM-be menőket, a fenti ▶ Indítás egy egész kört. Egy láthatatlan böngésző tölti be az oldalt, és ugyanabba a mappába, ugyanazzal a névvel menti, mint a Vivaldi MHTML Mentő – a 📄 gomb így megtalálja.</div>
           <div class="check-row"><input type="checkbox" id="mh-reklam"><label for="mh-reklam" style="font-size:14px">🚫 Reklámszűrő – a reklám- és mérőszolgáltatók letiltása (kisebb fájl, kevesebb felugró; saját lista: Cikkek/reklam.txt, soronként egy domain)</label></div>
           <div class="check-row"><input type="checkbox" id="mh-sutiSzolg"><label for="mh-sutiSzolg" style="font-size:14px">🍪 Süti-ablak szolgáltatók letiltása (OneTrust, Cookiebot, Didomi…) – van oldal, ami így meg sem jelenik: próbáld ki</label></div>
           <div class="check-row"><input type="checkbox" id="mh-sutiGombok"><label for="mh-sutiGombok" style="font-size:14px">👆 Általános „Elfogadom / Mindet elfogadom” gombok megnyomása (ha a rules.txt nem kattintott)</label></div>
@@ -708,6 +779,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <details><summary style="font-size:13px;color:var(--txt3);padding:6px 0">📋 Az utolsó mentés lépései</summary><pre id="mh-naplo" style="white-space:pre-wrap;font-size:11.5px;max-height:40vh;overflow:auto">–</pre></details>
           <div class="info">rules.txt (a Cikkek mappában, a laptopos URL_to_MHTML formátuma): <span class="mono">domain | gomb szövege [| várakozás mp]</span> · <span class="mono">domain | coord | x, y</span> · <span class="mono">domain | delay | mp</span> · újdonság: <span class="mono">domain | css | kijelölő</span> (az elemek eltávolítása). # = kikapcsolt sor.</div>
         </div>
+
 
         <div class="section">
           <h3>📄 MHTML-mentés (Vivaldi MHTML Mentő)</h3>
@@ -1170,5 +1242,7 @@ body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 <div id="toast"></div>
 
 <script src="app.js"></script>
+<!-- 🌑 fekete képernyő a tömeges MHTML-mentéshez (mhtml-tomeg.js) -->
+<div id="mt-sotet-lap"><div id="mt-sotet-sor">💾</div></div>
 </body>
 </html>

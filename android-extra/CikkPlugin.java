@@ -379,41 +379,52 @@ public class CikkPlugin extends Plugin {
      */
     @PluginMethod
     public void searchIds(PluginCall call) {
-        SQLiteDatabase db = need(call);
+        final SQLiteDatabase db = need(call);
         if (db == null) {
             return;
         }
-        Cursor c = null;
-        try {
-            String needle = call.getString("needle", "").toLowerCase(HU);
-            boolean word = Boolean.TRUE.equals(call.getBoolean("word", false));
-            String wordNeedle = " " + needle + " ";
-            c = db.rawQuery(call.getString("sql"), textArgs(call.getArray("params")));
-            int cols = c.getColumnCount();
-            IdList ids = new IdList();
-            while (c.moveToNext()) {
-                boolean hit = false;
-                for (int i = 1; i < cols && !hit; i++) {
-                    String s = c.getString(i);
-                    if (s == null || s.isEmpty()) {
-                        continue;
+        // v1.13.1: saját szálon, és egy újabb keresés leállítja a régit (gépelés közben ne torlódjanak a teljes átnézések)
+        final long gen = KERES_GEN.incrementAndGet();
+        new Thread(() -> {
+            Cursor c = null;
+            try {
+                String needle = call.getString("needle", "").toLowerCase(HU);
+                boolean word = Boolean.TRUE.equals(call.getBoolean("word", false));
+                String wordNeedle = " " + needle + " ";
+                c = db.rawQuery(call.getString("sql"), textArgs(call.getArray("params")));
+                int cols = c.getColumnCount();
+                IdList ids = new IdList();
+                int n = 0;
+                while (c.moveToNext()) {
+                    if ((++n & 511) == 0 && KERES_GEN.get() != gen) {
+                        call.reject("elavult keresés");
+                        return;
                     }
-                    String ls = s.toLowerCase(HU);
-                    hit = word ? (" " + ls + " ").contains(wordNeedle) : ls.contains(needle);
+                    boolean hit = false;
+                    for (int i = 1; i < cols && !hit; i++) {
+                        String s = c.getString(i);
+                        if (s == null || s.isEmpty()) {
+                            continue;
+                        }
+                        String ls = s.toLowerCase(HU);
+                        hit = word ? (" " + ls + " ").contains(wordNeedle) : ls.contains(needle);
+                    }
+                    if (hit) {
+                        ids.add(c.getLong(0));
+                    }
                 }
-                if (hit) {
-                    ids.add(c.getLong(0));
+                call.resolve(idsResult(ids, Boolean.TRUE.equals(call.getBoolean("shuffle", false))));
+            } catch (Exception e) {
+                call.reject(msg(e));
+            } finally {
+                if (c != null) {
+                    c.close();
                 }
             }
-            call.resolve(idsResult(ids, Boolean.TRUE.equals(call.getBoolean("shuffle", false))));
-        } catch (Exception e) {
-            call.reject(msg(e));
-        } finally {
-            if (c != null) {
-                c.close();
-            }
-        }
+        }, "kereses").start();
     }
+
+    private static final java.util.concurrent.atomic.AtomicLong KERES_GEN = new java.util.concurrent.atomic.AtomicLong();
 
     /** Növekvő long-tömb (nagy listákhoz, dobozolás nélkül). */
     private static final class IdList {
@@ -1717,6 +1728,105 @@ public class CikkPlugin extends Plugin {
             return null;
         } finally {
             db.close();
+        }
+    }
+
+    // ------------------------------------------------------------------ v1.14: tömeges MHTML – akku, fényerő, értesítés, napló
+
+    /** Akku: töltöttség (%) és hogy töltőn van-e (a tömeges MHTML leállási feltételeihez). */
+    @PluginMethod
+    public void eszkozAllapot(PluginCall call) {
+        JSObject r = new JSObject();
+        try {
+            Intent i = getContext().registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            int szint = i == null ? -1 : i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+            int skala = i == null ? 100 : i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+            int dugo = i == null ? 0 : i.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0);
+            int all = i == null ? -1 : i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+            r.put("akku", szint < 0 || skala <= 0 ? -1 : Math.round(szint * 100f / skala));
+            r.put("tolt", dugo != 0 || all == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                    || all == android.os.BatteryManager.BATTERY_STATUS_FULL);
+        } catch (Exception e) {
+            r.put("akku", -1);
+            r.put("tolt", false);
+        }
+        call.resolve(r);
+    }
+
+    /** Az app ablakának fényereje: 0,01…1 · negatív = a rendszer beállítása (a fekete képernyős módhoz). */
+    @PluginMethod
+    public void fenyero(PluginCall call) {
+        final double v = call.getDouble("ertek", -1.0);
+        final android.app.Activity a = getActivity();
+        if (a == null) {
+            call.reject("Nincs ablak");
+            return;
+        }
+        a.runOnUiThread(() -> {
+            try {
+                android.view.WindowManager.LayoutParams lp = a.getWindow().getAttributes();
+                lp.screenBrightness = v < 0 ? android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        : (float) Math.max(0.01, Math.min(1.0, v));
+                a.getWindow().setAttributes(lp);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject(msg(e));
+            }
+        });
+    }
+
+    /** A tömeges MHTML-mentés értesítése (hang = a rendszer értesítési hangjával). */
+    @PluginMethod
+    public void mhtmlErtesit(PluginCall call) {
+        String cim = call.getString("cim", "💾 MHTML");
+        String szoveg = call.getString("szoveg", "");
+        boolean hang = Boolean.TRUE.equals(call.getBoolean("hang", true));
+        Context ctx = getContext();
+        String csat = hang ? "mhtml_hang" : "mhtml";
+        try {
+            android.app.NotificationManager nm = (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(csat,
+                        hang ? "MHTML-mentés (hanggal)" : "MHTML-mentés",
+                        hang ? android.app.NotificationManager.IMPORTANCE_DEFAULT : android.app.NotificationManager.IMPORTANCE_LOW);
+                nm.createNotificationChannel(ch);
+            }
+            androidx.core.app.NotificationCompat.Builder b = new androidx.core.app.NotificationCompat.Builder(ctx, csat)
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle(cim)
+                    .setContentText(szoveg)
+                    .setStyle(new androidx.core.app.NotificationCompat.BigTextStyle().bigText(szoveg))
+                    .setAutoCancel(true);
+            Intent i = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
+            if (i != null) {
+                b.setContentIntent(android.app.PendingIntent.getActivity(ctx, 0, i,
+                        android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT));
+            }
+            NotificationManagerCompat.from(ctx).notify(7314, b.build());
+            call.resolve();
+        } catch (SecurityException e) {
+            call.reject("Nincs értesítési engedély");
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    /** Sorok a Naplok/mhtml_ÉÉÉÉ-HH.txt végére (dbPath: bármelyik adatbázis útvonala – mellette a Naplok mappa). */
+    @PluginMethod
+    public void mhtmlNaplo(PluginCall call) {
+        try {
+            JSArray a = call.getArray("sorok");
+            List<String> l = new ArrayList<>();
+            for (int i = 0; a != null && i < a.length(); i++) {
+                l.add(a.getString(i));
+            }
+            boolean ok = NaploFajl.ir(NaploFajl.mappa(call.getString("dbPath", "")), "mhtml", System.currentTimeMillis(),
+                    "# Cikkek – tömeges MHTML-mentés naplója (havonta új fájl)", l.toArray(new String[0]));
+            JSObject r = new JSObject();
+            r.put("ok", ok);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject(msg(e));
         }
     }
 }

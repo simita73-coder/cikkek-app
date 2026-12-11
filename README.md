@@ -1,4 +1,4 @@
-# Cikkek – v1.13
+# Cikkek – v1.14
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -27,7 +27,8 @@ A fejléc 2. sorában a 📰 HR ▾ gombbal (lenyíló menü) lehet választani 
 | `android-extra/Koteg.java` | 📦 a kötegelt mód magja (Androidtól független): kérések gyűjtése fájlba, küldés, állapot, eredmények, lemondás (Claude Message Batches API) |
 | `android-extra/Triage.java` | 🧭 a Triage magja (Androidtól független): AI-hívás rendszer-utasítással, 🧩 szabályfájl, hasonló döntések keresője, profil-kérések, besorolás, közös döntés, kérdés, új eset |
 | `android-extra/TriageSzolgaltatas.java` | 🧭 a futtató: előtér-szolgáltatás értesítéssel; 📊 profil, 🤖 javaslat (3 AI párhuzamosan), 🗒 megjegyzés; írás a hr / hb / bm / naplo fájlba |
-| `src/mhtml.js` | 💾 MHTML a telefonon: a ⚙️ 📂 Fájlok fül beállításai, 🧪 próba-mentés, egy és több cikk mentése, a fájlnév (a Vivaldi Mentőé) |
+| `src/mhtml.js` | 💾 MHTML a telefonon: a ⚙️ 💾 MHTML fül beállításai, 🧪 próba-mentés, egy és több cikk mentése, a fájlnév (a Vivaldi Mentőé) |
+| `src/mhtml-tomeg.js` | 💾 tömeges MHTML-mentés (v1.14): db / állapot / domain / rovat szűrők, kör, sorrend, leállási feltételek, 🌑 fekete képernyő, hibák listája, napló |
 | `android-extra/MhtmlMento.java` | 💾 a mentés: láthatatlan böngésző (WebView) asztali nézetben, rules.txt, süti-gombok, süti-sávok eltüntetése, görgetés, reklámszűrő, MHTML |
 | `android-extra/KotegWorker.java` | 📦 negyedóránként ellenőrzi a kötegeket (bezárt appnál is), és beírja a kész eredményt |
 | `www/tag_case_map.json` | a címke-szótár (a laptopos HunterBoté) – ha a Cikkek mappában is van ilyen, az az elsőbb |
@@ -96,7 +97,8 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 A legutóbb nézett fül megmarad; egy fül adatai akkor számolódnak, amikor megnyitod. A fülek két sorban vannak,
 soronként 5 (v1.6.2) – a második sorban van hely újaknak (🧭 Triage).
 
-- **📂 Fájlok:** engedély, útvonalak (hr, bm, hb, naplo), 💾 biztonsági mentés, 📄 MHTML-lista.
+- **📂 Fájlok:** engedély, útvonalak (hr, bm, hb, naplo), 💾 biztonsági mentés.
+- **💾 MHTML** (v1.14): tömeges mentés, a mentés beállításai, 🧪 próba, 📄 MHTML-lista (Vivaldi).
 - **📝 Tartalom (v1.6):** AI-tartalomírás – lásd lent.
 - **📡 Gyűjtés:** automatikus gyűjtés be/ki, gyakoriság (óra, léptető), értesítés, Lekérés most / Leállítás,
   a legutóbbi kör forrásonként, előzmények, a feeds.txt, háttérfutás (akkumulátorkímélő, rendszerbeállítások).
@@ -227,7 +229,7 @@ A koppintás valódi érintés a megtalált gomb közepén; ha a gomb utána mé
 A fájl a `MHTML/` mappába kerül, a Vivaldi MHTML Mentő nevével (`dátum_cím_idHR<uid>_domain.mhtml`) – a 📄 gomb
 és a lista-módszer változatlanul működik. Ha már van, ugyanazt a fájlt írja felül.
 
-- **Beállítások** (⚙️ 📂 Fájlok): 🚫 reklámszűrő (be) · 🍪 süti-ablak szolgáltatók tiltása (ki) · 👆 általános
+- **Beállítások** (⚙️ 💾 MHTML, v1.14 előtt 📂 Fájlok): 🚫 reklámszűrő (be) · 🍪 süti-ablak szolgáltatók tiltása (ki) · 👆 általános
   süti-gombok (be) · 🧹 süti-sávok eltüntetése (be) · ⬇ görgetés (be) · 🖥 asztali nézet (be) · 👁 látható mentés
   (ki) · várakozás (0–60 mp) · időkorlát (10–300 mp; utána a betöltött részt menti).
 - **rules.txt** (a Cikkek mappában, a laptopos formátum): `domain | gomb szövege [| várakozás mp]` ·
@@ -237,6 +239,26 @@ A fájl a `MHTML/` mappába kerül, a Vivaldi MHTML Mentő nevével (`dátum_cí
 - **🧪 Próba-mentés**: tetszőleges webcím az `MHTML/Proba/` mappába; az eredmény (méret, idő, 🚫 letiltott kérés,
   👆 kattintás, 🧹 eltüntetett elem) és „📋 Az utolsó mentés lépései” – a laptopos mentéssel való összevetéshez.
 - Egyszerre egy mentés fut; az oldal nem navigálhat el (a koppintás nem visz másik oldalra).
+
+### 💾 Tömeges mentés (v1.14)
+
+A ⚙️ 💾 MHTML fül tetején. Szűrők, sorban:
+1. **Adatbázis** – 📰 HR · 📚 BM · 🏹 HB kapcsolók (több is lehet; sorrend BM → HB → HR), a gombon: hány cikknek
+   nincs még MHTML-je.
+2. **Állapot** – 🛡 védett · 📖 olvasni · 💙 menteni (bármelyik illik). Ha egyik sincs bekapcsolva, nem indul:
+   eldöntetlen cikket nem ment.
+3. **Domain és rovat** – jelölőnégyzetek darabszámmal. A rovat az URL első, nem csak számból álló része, ami nem a
+   cikk neve (`origo.hu/tudomany/2026/…` → tudomany). Ha nincs domain bejelölve, a rovatlista az összesből készül
+   (tudomany = origo és hvg is); a 🔍 mező csak a listát szűri. Alul élő számláló.
+4. **Egy kör** ennyi cikket ment (nincs alapérték, az utolsó beírt marad).
+
+Továbbá: ♻️ a meglévőt is újramenti (ki) · sorrend: legújabb / legrégebbi elöl / domainenként felváltva · szünet
+(alap 3 mp) · leállás: 🔌 csak töltőn, 🔋 akku-határ (%), 📶 adatkeret (MB – a mentett fájlok mérete alapján,
+becslés) · 🌑 fekete képernyő (be): fekete lap, minimális fényerő, percenként máshová ugró halvány sor, érintésre
+visszajön – az app közben elöl marad, így a rejtett böngésző rendesen dolgozik · ↻ a hibásak még egyszer (be) ·
+🔔 értesítés hanggal (be) · 👁 előnézet. A végleg hibásak listája: `Cikkek/mhtml_hibak_….txt`
+(`azonosító|dátum|cím|webcím`, mint a 📄 Lista kiírása – a laptopos MHTML-appnak); ❌ hibák domainenként;
+napló: `Cikkek/Naplok/mhtml_ÉÉÉÉ-HH.txt`.
 
 ## 📓 Napló (naplo.db, v1.3)
 
@@ -295,6 +317,15 @@ valódi SQLite-tal (profil, javaslat, kérdés, AI kiesése, leállítás, megje
 v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, keretbeli gomb, takaró, görgetés, képek, MHTML).
 
 ## Verziók
+
+- **v1.14** – 💾 új MHTML fül a beállításokban (ide költöztek az MHTML-beállítások és a 📄 lista): tömeges
+  MHTML-mentés adatbázis-, állapot-, domain- és rovatszűrővel, körönkénti darabszámmal, sorrenddel, szünettel,
+  leállási feltételekkel (töltő, akku, adatkeret), 🌑 OLED-kímélő fekete képernyővel, a hibásak újrapróbálásával és
+  listájával a laptopos appnak, naplóval, hangos értesítéssel, előnézettel.
+
+- **v1.13.1** – gyorsabb 🔍 keresés: az SQLite előre kiszűri a jelölteket (LIKE-minta, az ékezetes betűk helyén
+  „bármely betű”), így a félmilliós hr.db-ből csak ezek jutnak át a pontos (magyar kis-nagybetűs) ellenőrzésre;
+  a keresés saját szálon fut, és gépelés közben az újabb keresés leállítja a régit (nem torlódnak egymás mögé).
 
 - **v1.13** – ❓ fordítva: a Hiányzó adat szűrő „🔁 Fordítva: csak ahol MEGVAN” kapcsolóval (pl. 🤖 Van tartalom –
   a kötegből visszajött cikkek ellenőrzéséhez), 📦 csak a kötegben várók, 🕒 a legfrissebb tartalom elöl;

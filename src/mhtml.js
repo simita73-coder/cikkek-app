@@ -5,7 +5,8 @@
 // nézetben, a laptopos URL_to_MHTML lépéseivel: várakozás → rules.txt → általános süti-gombok → maradék süti-sávok
 // eltüntetése → lassú görgetés a képekért → mentés. Reklámszűrő: a reklámszolgáltatók kérései üres választ kapnak.
 // A fájl neve és helye ugyanaz, mint a Vivaldi MHTML Mentőé (…_idHR<uid>_domain.mhtml), így a 📄 gomb megtalálja.
-// Ez a fájl: a ⚙️ 📂 Fájlok fül „💾 MHTML a telefonon” része, az egy- és a többcikkes mentés.
+// Ez a fájl: a ⚙️ 💾 MHTML fül (v1.14 előtt a 📂 Fájlok fülön) beállításai, az egy- és a többcikkes mentés.
+// A tömeges mentés (szűrők, fekete képernyő…): mhtml-tomeg.js.
 // ═══════════════════════════════════════════════════════════════════════════════
 
 export const MH_ALAP = { reklam: true, sutiSzolg: false, sutiGombok: true, tisztit: true, gorget: true, asztali: true, lathato: false, varasMp: 2, idokorlatMp: 45 };
@@ -59,7 +60,7 @@ export function createMhtml(env) {
    * Egy cikk mentése. r: a cikk (uid, url, title, orig_title, pub_date, add_date).
    * Ha már van MHTML-je, ugyanazt a fájlt írja felül (a régi név marad).
    */
-  async function mentCikk(r, { meglevo = null, lepes = null } = {}) {
+  async function mentCikk(r, { meglevo = null, lepes = null, felul = null } = {}) {
     if (fut) throw new Error('Már fut egy MHTML mentés');
     const b = beall();
     const id = mhtmlIdOfUid(r.uid);
@@ -67,7 +68,7 @@ export function createMhtml(env) {
     if (meglevo) { const i = meglevo.lastIndexOf('/'); dir = meglevo.slice(0, i); fajlnev = meglevo.slice(i + 1); }
     fut = true; kijelzo = lepes;
     try {
-      const e = await NATIVE.mhtmlMent({ url: r.url, dir, fajlnev, rulesPath: rootDir() + '/rules.txt', reklamPath: rootDir() + '/reklam.txt', ...b });
+      const e = await NATIVE.mhtmlMent({ url: r.url, dir, fajlnev, rulesPath: rootDir() + '/rules.txt', reklamPath: rootDir() + '/reklam.txt', ...b, ...(felul || {}) });
       utolso(e, r.url);
       return e;
     } finally { fut = false; kijelzo = null; }
@@ -90,7 +91,7 @@ export function createMhtml(env) {
   }
   const domainOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 
-  // ── ⚙️ 📂 Fájlok fül: beállítások, rules.txt, 🧪 próba, az utolsó mentés naplója ──
+  // ── ⚙️ 💾 MHTML fül: beállítások, rules.txt, 🧪 próba, az utolsó mentés naplója ──
   function utolso(e, url) {
     $('mh-naplo').textContent = `${url}\n${mhtmlOsszegzes(e)}${e.szabaly ? ` · 📜 ${e.szabaly} szabály illett` : ''}\n\n${e.naplo || ''}`;
   }

@@ -12,6 +12,7 @@ import { createTartalomTab } from './tartalom-ful.js';
 import { createTriageTab, illoSzabalyok, szabalyIndok, CSOPORT_NEV } from './triage-ful.js';
 import { ALAP_FEEDS } from './alap-feeds.js';
 import { createMhtml, mhtmlOsszegzes } from './mhtml.js';
+import { createMhtmlTomeg } from './mhtml-tomeg.js';
 import { DATA_COLS, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
 import pkg from '../package.json';
 
@@ -549,7 +550,8 @@ $('ai-limit-apply').onclick = () => {
 
 // A ⚙️ Beállítások fülei (settings-tabs.js). Egy fül adatai akkor frissülnek, amikor megnyitod.
 function refreshTab(tab) {
-  if (tab === 'files') { refreshPerm(); refreshMhtmlSummary(); mhtml.refresh(); }
+  if (tab === 'files') refreshPerm();
+  else if (tab === 'mhtml') { refreshMhtmlSummary(); mhtml.refresh(); mhtTomeg.refresh(); }
   else if (tab === 'ai') { refreshBulk('del'); refreshBulk('read'); }
   else if (tab === 'del') { refreshDeletableCount(); refreshFixCount(); }
   else if (tab === 'naplo') naploTab.refresh();
@@ -679,6 +681,12 @@ function baseWhere(withMode = true, missD = miss) {
   return { where, params };
 }
 
+// a keresett szöveg LIKE-mintája: %…%, a % _ \ jelek védve, minden nem-ASCII betű (pl. á, Ő) helyén „_”
+// (az SQLite LIKE csak az angol betűknél kis-nagybetű-független – így a minta bővebb, sosem szűkebb a pontos egyezésnél)
+function likeMinta(text) {
+  return '%' + Array.from(text).map(ch => (ch.charCodeAt(0) > 127 ? '_' : /[%_\\]/.test(ch) ? '\\' + ch : ch)).join('') + '%';
+}
+
 async function loadRecords(focusId) {
   if (!DBS[act].open) { allIds = []; idx = 0; cur = null; showEmpty(); return; }
   const tok = ++listTok;
@@ -694,7 +702,12 @@ async function loadRecords(focusId) {
     if (text.length >= 3) {
       const fc = FIELD_COL();
       const cols = searchFields().map(f => fc[f]);
-      res = await NATIVE.searchIds({ db: act, sql: `SELECT id, ${cols.join(', ')} FROM bookmarks WHERE ${where.join(' AND ')} ${order}`, params, needle: text, word: $('chk-word').checked, shuffle });
+      // v1.13.1: előszűrés az SQLite-ban (LIKE: az ékezetes betű helyén „_” = bármely 1 betű) – így a 0,5 millió
+      // sorból csak a jelöltek jutnak át a natív oldalra; a pontos (magyar kis-nagybetűs) egyezést a natív rész dönti el.
+      const minta = likeMinta(text);
+      const w2 = [...where, '(' + cols.map(c => `${c} LIKE ? ESCAPE '\\'`).join(' OR ') + ')'];
+      const p2 = [...params, ...cols.map(() => minta)];
+      res = await NATIVE.searchIds({ db: act, sql: `SELECT id, ${cols.join(', ')} FROM bookmarks WHERE ${w2.join(' AND ')} ${order}`, params: p2, needle: text, word: $('chk-word').checked, shuffle });
     } else {
       res = await NATIVE.queryIds({ db: act, sql: `SELECT id FROM bookmarks WHERE ${where.join(' AND ')} ${order}`, params, shuffle });
     }
@@ -1309,6 +1322,9 @@ $('act-open').onclick = async () => {
 
 // ── v1.9: 📝 tartalom és 💾 MHTML a látható cikkhez (fejléc, 2. sor) ───────────
 const mhtml = createMhtml({ $, NATIVE, lsGet, lsSet, toast, esc, fmt, errText, getPath, rootDir, mhtmlIdOfUid, findOffline });
+// v1.14: 💾 tömeges MHTML-mentés (⚙️ 💾 MHTML fül)
+const mhtTomeg = createMhtmlTomeg({ $, NATIVE, DBS, q, lsGet, lsSet, toast, esc, fmt, errText, getPath, rootDir, mhtml, mhtmlIdOfUid, stamp,
+  onKesz: () => refreshOpenBtn(currentRec()) });
 async function frissitKartya(r) {                        // a cikk újraolvasása – ha még mindig ez látszik
   const n = await getRecord(r.id, r.db);
   if (n && cur && cur.id === r.id && cur.db === r.db) { Object.assign(cur, n); paintCard(cur); }
