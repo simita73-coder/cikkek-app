@@ -774,10 +774,11 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <div class="field-label">🧪 Próba-mentés (az MHTML/Proba mappába, nem kerül cikkhez)</div>
           <input type="url" id="mh-proba-url" class="txt-input mono" placeholder="https://…" autocapitalize="off" autocomplete="off" spellcheck="false">
           <button class="big-btn2" id="mh-proba-btn">🧪 Próba-mentés</button>
+          <button class="big-btn2" id="mh-tanito-btn">👆 Tanító mód – a felugró ablakok megtanítása</button>
           <div class="box" id="mh-eredmeny" style="display:none"></div>
           <button class="big-btn2" id="mh-proba-nyit" style="display:none">📄 Megnyitás</button>
           <details><summary style="font-size:13px;color:var(--txt3);padding:6px 0">📋 Az utolsó mentés lépései</summary><pre id="mh-naplo" style="white-space:pre-wrap;font-size:11.5px;max-height:40vh;overflow:auto">–</pre></details>
-          <div class="info">rules.txt (a Cikkek mappában, a laptopos URL_to_MHTML formátuma): <span class="mono">domain | gomb szövege [| várakozás mp]</span> · <span class="mono">domain | coord | x, y</span> · <span class="mono">domain | delay | mp</span> · újdonság: <span class="mono">domain | css | kijelölő</span> (az elemek eltávolítása). # = kikapcsolt sor.</div>
+          <div class="info">rules.txt (a Cikkek mappában, a laptopos URL_to_MHTML formátuma): <span class="mono">domain | gomb szövege [| várakozás mp]</span> · <span class="mono">domain | coord | x, y</span> · <span class="mono">domain | delay | mp</span> · újdonság: <span class="mono">domain | css | kijelölő</span> (az elemek eltávolítása) · <span class="mono">domain | click | kijelölő</span> (kattintás, v1.15). # = kikapcsolt sor.<br>👆 Tanító mód: a Próba mezőben lévő oldal megnyílik a képernyő tetején; koppints a felugró ablak gombjára, és a panel megírja a szabályt (a szöveges és a koordinátás sort a laptopos app is érti).</div>
         </div>
 
 
@@ -1241,6 +1242,18 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 
 <div id="toast"></div>
 
+<!-- 👆 tanító mód panelje (mhtml-tanito.js) – a natív nézet alatt -->
+<div id="tanito-panel" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:2147483100;background:var(--bg);border-top:2px solid var(--purple);flex-direction:column;padding:10px 12px;gap:8px;overflow:auto">
+  <div style="display:flex;align-items:center;gap:8px"><b style="flex:1">👆 Tanító mód · <span id="tn-domain"></span></b><button class="big-btn2" id="tn-bezar" style="width:auto;margin:0;padding:8px 14px">✖ Bezárás</button></div>
+  <div class="info" id="tn-allapot" style="margin:0">⏳ Betöltés…</div>
+  <div class="box" id="tn-info" style="margin:0"></div>
+  <button class="big-btn" id="tn-katt" style="margin:0">👆 Kattintson rá</button>
+  <button class="big-btn2" id="tn-elrejt" style="margin:0">🧹 Tüntesse el</button>
+  <button class="big-btn2" id="tn-szulo" style="margin:0">⬆ Nagyobb elem (a szülője) – pl. a teljes ablak</button>
+  <button class="big-btn2" id="tn-koord" style="margin:0">📍 Koordináta</button>
+  <button class="big-btn2" id="tn-ujra" style="margin:0">↻ Újratöltés</button>
+  <div class="box ok" id="tn-mentett" style="display:none;margin:0"></div>
+</div>
 <!-- 🌑 fekete képernyő a tömeges MHTML-mentéshez (mhtml-tomeg.js) – az app.js ELŐTT kell lennie, különben induláskor még nincs meg -->
 <div id="mt-sotet-lap"><div id="mt-sotet-sor">💾</div></div>
 <!-- v1.14.1: ha az app indításkor elakad (JS-hiba), egy piros sáv kiírja, mi és hol – így látszik az oka -->

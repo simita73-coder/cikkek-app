@@ -1616,6 +1616,10 @@ public class CikkPlugin extends Plugin {
             if (nev == null || nev.isEmpty()) {
                 nev = MhtmlMento.fajlnev(call.getString("datum", ""), call.getString("cim", ""), call.getString("id", "x"), url);
             }
+            if (MhtmlTanito.fut()) {
+                call.reject("A 👆 tanító mód fut – előbb zárd be");
+                return;
+            }
             MhtmlMento.Beall b = new MhtmlMento.Beall();
             b.varasMs = (int) Math.round(Math.max(0, Math.min(60, call.getDouble("varasMp", 2.0))) * 1000);
             b.idokorlatMs = (int) Math.round(Math.max(10, Math.min(300, call.getDouble("idokorlatMp", 45.0))) * 1000);
@@ -1825,6 +1829,77 @@ public class CikkPlugin extends Plugin {
             JSObject r = new JSObject();
             r.put("ok", ok);
             call.resolve(r);
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    // ------------------------------------------------------------------ v1.15: 👆 tanító mód (MhtmlTanito)
+
+    /** Az oldal megnyitása tanító módban; az események: „tanito” ({tipus: betoltve | valasztas | lepes | hiba, adat}). */
+    @PluginMethod
+    public void tanitoIndit(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || !url.matches("(?i)^https?://.+")) {
+            call.reject("Érvénytelen webcím");
+            return;
+        }
+        MhtmlMento.Beall b = new MhtmlMento.Beall();
+        b.reklam = !Boolean.FALSE.equals(call.getBoolean("reklam", true));
+        b.sutiSzolg = Boolean.TRUE.equals(call.getBoolean("sutiSzolg", false));
+        String kp = call.getString("reklamPath", "");
+        b.sajatReklam = MhtmlMento.domainLista(MhtmlMento.olvas(kp == null || kp.isEmpty() ? null : new File(kp)));
+        boolean ok = MhtmlTanito.indit(getActivity(), b, url, (tipus, adat) -> {
+            JSObject o = new JSObject();
+            o.put("tipus", tipus);
+            o.put("adat", adat);
+            notifyListeners("tanito", o);
+        });
+        if (!ok) {
+            call.reject(MhtmlTanito.fut() ? "A tanító mód már fut" : "Épp fut egy MHTML-mentés – várd meg");
+            return;
+        }
+        JSObject r = new JSObject();
+        float dens = getContext().getResources().getDisplayMetrics().density;
+        r.put("magassag", Math.round(MhtmlTanito.nezetMagassag(getActivity()) / dens));   // CSS px: ez alá jön a panel
+        call.resolve(r);
+    }
+
+    /** mit: szulo · kattint · elrejt (kijelolo) · ujra. Válasz: { json } – a JS-oldal eredménye szövegként. */
+    @PluginMethod
+    public void tanitoMuvelet(PluginCall call) {
+        MhtmlTanito.muvelet(call.getString("mit", ""), call.getString("kijelolo", ""), json -> {
+            JSObject r = new JSObject();
+            r.put("json", json);
+            call.resolve(r);
+        });
+    }
+
+    @PluginMethod
+    public void tanitoBezar(PluginCall call) {
+        MhtmlTanito.bezar();
+        call.resolve();
+    }
+
+    /** Egy sor a rules.txt végére (ha nincs, létrejön). */
+    @PluginMethod
+    public void szabalyHozzaad(PluginCall call) {
+        try {
+            File f = new File(call.getString("path", ""));
+            String sor = call.getString("sor", "").replaceAll("[\\r\\n]+", " ").trim();
+            if (sor.isEmpty()) {
+                call.reject("Üres szabály");
+                return;
+            }
+            String regi = f.isFile() ? MhtmlMento.olvas(f) : "";
+            String uj = (regi == null || regi.isEmpty() || regi.endsWith("\n") ? "" : "\n") + sor + "\n";
+            if (f.getParentFile() != null) {
+                f.getParentFile().mkdirs();
+            }
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(f, true)) {
+                o.write(uj.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            call.resolve();
         } catch (Exception e) {
             call.reject(msg(e));
         }

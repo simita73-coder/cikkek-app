@@ -13,6 +13,7 @@ import { createTriageTab, illoSzabalyok, szabalyIndok, CSOPORT_NEV } from './tri
 import { ALAP_FEEDS } from './alap-feeds.js';
 import { createMhtml, mhtmlOsszegzes } from './mhtml.js';
 import { createMhtmlTomeg } from './mhtml-tomeg.js';
+import { createMhtmlTanito } from './mhtml-tanito.js';
 import { DATA_COLS, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
 import pkg from '../package.json';
 
@@ -342,6 +343,7 @@ document.querySelectorAll('.modal-overlay').forEach(o => o.addEventListener('cli
 
 let lastBack = 0;
 function handleBack() {
+  if (tanito.nyitva()) { tanito.bezar(); return; }
   if ($('db-menu').classList.contains('show')) { closeDbMenu(); return; }
   if (modalStack.length) { closeModal(modalStack[modalStack.length - 1]); return; }
   const now = Date.now();
@@ -1330,6 +1332,13 @@ try {
     onKesz: () => refreshOpenBtn(currentRec()) });
 } catch (e) {
   setTimeout(() => { throw e; }, 0);           // a piros sávba (index.html) – az app többi része fut tovább
+}
+// v1.15: 👆 tanító mód (a 🧪 Próba alatt)
+let tanito = { nyitva: () => false, bezar() {} };
+try {
+  tanito = createMhtmlTanito({ $, NATIVE, toast, esc, errText, rootDir, lsGet, onSzabaly: () => mhtml.refresh() });
+} catch (e) {
+  setTimeout(() => { throw e; }, 0);
 }
 async function frissitKartya(r) {                        // a cikk újraolvasása – ha még mindig ez látszik
   const n = await getRecord(r.id, r.db);

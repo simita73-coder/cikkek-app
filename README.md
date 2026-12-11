@@ -1,4 +1,4 @@
-# Cikkek – v1.14
+# Cikkek – v1.15
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -28,6 +28,7 @@ A fejléc 2. sorában a 📰 HR ▾ gombbal (lenyíló menü) lehet választani 
 | `android-extra/Triage.java` | 🧭 a Triage magja (Androidtól független): AI-hívás rendszer-utasítással, 🧩 szabályfájl, hasonló döntések keresője, profil-kérések, besorolás, közös döntés, kérdés, új eset |
 | `android-extra/TriageSzolgaltatas.java` | 🧭 a futtató: előtér-szolgáltatás értesítéssel; 📊 profil, 🤖 javaslat (3 AI párhuzamosan), 🗒 megjegyzés; írás a hr / hb / bm / naplo fájlba |
 | `src/mhtml.js` | 💾 MHTML a telefonon: a ⚙️ 💾 MHTML fül beállításai, 🧪 próba-mentés, egy és több cikk mentése, a fájlnév (a Vivaldi Mentőé) |
+| `src/mhtml-tanito.js` | 👆 tanító mód (v1.15): koppintás a felugró ablak gombjára → rules.txt-sor (kattintás szövegre / kijelölőre, eltüntetés, koordináta) |
 | `src/mhtml-tomeg.js` | 💾 tömeges MHTML-mentés (v1.14): db / állapot / domain / rovat szűrők, kör, sorrend, leállási feltételek, 🌑 fekete képernyő, hibák listája, napló |
 | `android-extra/MhtmlMento.java` | 💾 a mentés: láthatatlan böngésző (WebView) asztali nézetben, rules.txt, süti-gombok, süti-sávok eltüntetése, görgetés, reklámszűrő, MHTML |
 | `android-extra/KotegWorker.java` | 📦 negyedóránként ellenőrzi a kötegeket (bezárt appnál is), és beírja a kész eredményt |
@@ -234,11 +235,25 @@ A fájl a `MHTML/` mappába kerül, a Vivaldi MHTML Mentő nevével (`dátum_cí
   (ki) · várakozás (0–60 mp) · időkorlát (10–300 mp; utána a betöltött részt menti).
 - **rules.txt** (a Cikkek mappában, a laptopos formátum): `domain | gomb szövege [| várakozás mp]` ·
   `domain | coord | x, y` (asztali nézetben a laptoppal egyező) · `domain | delay | mp` · újdonság:
-  `domain | css | kijelölő` (az elemek eltávolítása). `#` = kikapcsolt sor.
+  `domain | css | kijelölő` (az elemek eltávolítása, az azonos eredetű keretekben is) · v1.15: `domain | click | kijelölő`
+  (kattintás az első látható illő elemre). `#` = kikapcsolt sor.
 - **reklam.txt**: saját reklámszűrő-domainek, soronként egy. A beépített lista a nagy reklám- és mérőszolgáltatók.
 - **🧪 Próba-mentés**: tetszőleges webcím az `MHTML/Proba/` mappába; az eredmény (méret, idő, 🚫 letiltott kérés,
   👆 kattintás, 🧹 eltüntetett elem) és „📋 Az utolsó mentés lépései” – a laptopos mentéssel való összevetéshez.
 - Egyszerre egy mentés fut; az oldal nem navigálhat el (a koppintás nem visz másik oldalra).
+
+### 👆 Tanító mód (v1.15)
+
+A 🧪 Próba mezőben lévő oldal megnyílik a képernyő tetején, ugyanabban az asztali nézetben (1280×720, reklámszűrővel),
+ahogy a mentés látja. Görgetni egy ujjal, nagyítani két ujjal lehet; egy rövid koppintás viszont nem jut el az oldalhoz:
+az app megnézi, mi van az ujj alatt, lilán körberajzolja, és az alsó panel felajánlja:
+- **👆 Kattintson rá** – ha a gombnak (vagy a gombot tartalmazó linknek) rövid szövege van: `domain | Elfogadom`
+  (a laptopos app is érti), különben `domain | click | kijelölő` (pl. az X ikon: `button[aria-label="Bezárás"]`);
+- **🧹 Tüntesse el** – `domain | css | kijelölő`; **⬆ Nagyobb elem** a szülőre lép (pl. a teljes ablakig);
+- **📍 Koordináta** – `domain | coord | x, y` (1280×720-as nézetben, mint a laptopon) – idegen keretben (iframe)
+  lévő gombhoz, amibe a script nem lát bele.
+A sor a rules.txt végére kerül, a művelet rögtön le is fut (látszik a hatása). ↻ Újratöltés: elölről. A kijelölő
+egyedi: azonosító → aria-label / title / data-testid → osztályok (a gépi, számos nevűek nélkül) → útvonal.
 
 ### 💾 Tömeges mentés (v1.14)
 
@@ -317,6 +332,10 @@ valódi SQLite-tal (profil, javaslat, kérdés, AI kiesése, leállítás, megje
 v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, keretbeli gomb, takaró, görgetés, képek, MHTML).
 
 ## Verziók
+
+- **v1.15** – 👆 tanító mód: a felugró ablakok megtanítása koppintással (kattintás szövegre vagy kijelölőre,
+  eltüntetés, koordináta → rules.txt); új szabálytípus: `domain | click | kijelölő`; a `css` szabály az azonos eredetű
+  keretekben is hat.
 
 - **v1.14.2** – javítás: a 💾 tömeges mentés nem indult el a telefonon (a 🌑 fekete lap a lap végén, az app.js után
   állt, így induláskor még nem létezett). A gépi teszt most ezt is ellenőrzi.

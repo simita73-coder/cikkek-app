@@ -90,7 +90,7 @@ final class MhtmlMento {
     /** Egy rules.txt sor (a laptopos URL_to_MHTML / BMv3 formátuma, plusz css). */
     static final class Szabaly {
         String domain = "";
-        String tipus = "";             // szoveg | coord | delay | css
+        String tipus = "";             // szoveg | coord | delay | css | click (v1.15)
         String szoveg = "";
         float x;
         float y;
@@ -103,6 +103,7 @@ final class MhtmlMento {
                 case "coord": return domain + " | coord | " + x + ", " + y;
                 case "delay": return domain + " | delay | " + mp;
                 case "css": return domain + " | css | " + css;
+                case "click": return domain + " | click | " + css;
                 default: return domain + " | " + szoveg + " | " + mp;
             }
         }
@@ -110,7 +111,8 @@ final class MhtmlMento {
 
     /**
      * rules.txt:  domain | gomb szövege [| várakozás mp]   ·   domain | coord | x, y   ·   domain | delay | mp
-     * ·  domain | css | CSS-kijelölő (az elemek eltávolítása)   ·   #-tel kezdődő sor: kikapcsolva.
+     * ·  domain | css | CSS-kijelölő (az elemek eltávolítása)   ·   domain | click | CSS-kijelölő (kattintás, v1.15)
+     * ·  #-tel kezdődő sor: kikapcsolva.
      */
     static List<Szabaly> szabalyok(String szoveg) {
         List<Szabaly> l = new ArrayList<>();
@@ -146,12 +148,12 @@ final class MhtmlMento {
                 } else if (cl.equals("delay") || cl.equals("másodperc") || cl.equals("varj") || cl.equals("várj")) {
                     r.tipus = "delay";
                     r.mp = Double.parseDouble(har.replace(',', '.'));
-                } else if (cl.equals("css")) {
+                } else if (cl.equals("css") || cl.equals("click") || cl.equals("kattint")) {
                     if (har.isEmpty()) {
                         continue;
                     }
-                    r.tipus = "css";
-                    r.css = har;
+                    r.tipus = cl.equals("css") ? "css" : "click";
+                    r.css = String.join("|", Arrays.copyOfRange(p, 2, p.length)).trim();   // a kijelölőben lehet „|” is
                 } else {
                     r.tipus = "szoveg";
                     r.szoveg = c;
@@ -591,11 +593,24 @@ final class MhtmlMento {
                 });
                 break;
             case "css":
-                js("(function(){var n=0;try{document.querySelectorAll(" + jsStr(r.css) + ").forEach(function(e){e.remove();n++;});}catch(x){}return n;})()", n -> {
+                js("(function(){var n=0;var docs=[document];try{document.querySelectorAll('iframe').forEach(function(f){try{if(f.contentDocument)docs.push(f.contentDocument);}catch(x){}});}catch(x){}"
+                        + "docs.forEach(function(d){try{d.querySelectorAll(" + jsStr(r.css) + ").forEach(function(e){e.remove();n++;});}catch(x){}});return n;})()", n -> {
                     int db = (int) Tartalom.Json.szam(n);
                     eltuntetett += db;
                     lepes("🧹 Szabály: " + r.css + " → " + db + " elem eltüntetve");
                     szabaly(i + 1);
+                });
+                break;
+            case "click":
+                lepes("👆 Szabály: kattintás – " + r.css);
+                keresKattintCss(r.css, SystemClock.uptimeMillis() + 5000, ok -> {
+                    if (ok) {
+                        szabalyKattintott = true;
+                        h.postDelayed(() -> szabaly(i + 1), 1000);
+                    } else {
+                        log("   nem található: " + r.css);
+                        szabaly(i + 1);
+                    }
                 });
                 break;
             default:
@@ -631,6 +646,37 @@ final class MhtmlMento {
                 }), 600);
             } else if (SystemClock.uptimeMillis() < hatar) {
                 h.postDelayed(() -> keresKattint(szoveg, szigoru, hatar, k), 500);
+            } else {
+                k.igen(false);
+            }
+        });
+    }
+
+    /** v1.15: elem keresése CSS-kijelölővel (az azonos eredetű keretekben is) – az első látható; a közepe: [x, y, innerWidth]. */
+    static final String KERES_CSS_FN = "function __ckKeresCss(q){function lat(e){var r=e.getBoundingClientRect();if(r.width<2||r.height<2)return false;"
+            + "var s=getComputedStyle(e);return s.visibility!='hidden'&&s.display!='none'&&parseFloat(s.opacity||'1')>0.05;}"
+            + "var docs=[document];try{document.querySelectorAll('iframe').forEach(function(f){try{if(f.contentDocument)docs.push(f.contentDocument);}catch(x){}});}catch(x){}"
+            + "var best=null;for(var d=0;d<docs.length&&!best;d++){var els=[];try{els=docs[d].querySelectorAll(q);}catch(x){return null;}"
+            + "for(var i=0;i<els.length;i++){if(lat(els[i])){best=els[i];break;}}}"
+            + "if(!best)return null;window.__ckEl=best;try{best.scrollIntoView({block:'center'});}catch(x){}"
+            + "var r=best.getBoundingClientRect(),ox=0,oy=0;try{var fr=best.ownerDocument.defaultView.frameElement;"
+            + "if(fr){var q2=fr.getBoundingClientRect();ox=q2.left;oy=q2.top;}}catch(x){}"
+            + "return [r.left+r.width/2+ox,r.top+r.height/2+oy,window.innerWidth];}";
+
+    private void keresKattintCss(String kijelolo, long hatar, Igen k) {
+        js("(function(){" + KERES_CSS_FN + "return __ckKeresCss(" + jsStr(kijelolo) + ");})()", o -> {
+            if (o instanceof List && ((List<?>) o).size() >= 3) {
+                List<?> l = (List<?>) o;
+                koppint(f(l.get(0)), f(l.get(1)), l.get(2));
+                log("   👆 koppintás: " + kijelolo);
+                h.postDelayed(() -> js(UTANA_KATT, x -> {
+                    if (Tartalom.Json.szam(x) == 1) {
+                        log("   (még látszott – kattintás is)");
+                    }
+                    k.igen(true);
+                }), 600);
+            } else if (SystemClock.uptimeMillis() < hatar) {
+                h.postDelayed(() -> keresKattintCss(kijelolo, hatar, k), 500);
             } else {
                 k.igen(false);
             }
