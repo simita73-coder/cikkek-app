@@ -577,6 +577,8 @@ public class TartalomSzolgaltatas extends Service {
         volatile boolean netVar;
         volatile String okVege = "";
         volatile String cel = "hr";
+        /** v1.16: egyetlen futásra szóló azonosító-lista (a 🧭 Triage fül 🧩 szabályaiból) – null: a megszokott, teljes sor. */
+        java.util.Set<Long> lista;
         volatile Tartalom.Sor sor;
         volatile int futKesz;
         volatile int futHibas;
@@ -708,6 +710,33 @@ public class TartalomSzolgaltatas extends Service {
                 b = beallitas(sp);
                 arBe = sp.getFloat("arBe", 0f);
                 arKi = sp.getFloat("arKi", 0f);
+                boolean listaKoteg = false;
+                String lf = sp.getString("lista_fajl", "");
+                if (!lf.isEmpty()) {                            // v1.16: 🧩 lista-futás – a saját AI-jával, csak ezekre
+                    lista = new java.util.HashSet<>();
+                    for (String x : MhtmlMento.olvas(new File(lf)).split("\n")) {
+                        try {
+                            lista.add(Long.parseLong(x.trim()));
+                        } catch (NumberFormatException ignored) {
+                            // üres sor
+                        }
+                    }
+                    cel = sp.getString("lista_cel", cel);
+                    b.ai = sp.getString("lista_ai", b.ai);
+                    String lm = sp.getString("lista_modell", "").trim();
+                    if (!lm.isEmpty()) {
+                        b.modell = lm;
+                    }
+                    b.kulcs = sp.getString("kulcs_" + b.ai, "").trim();
+                    if (sp.getFloat("lista_arBe", -1f) >= 0) {
+                        arBe = sp.getFloat("lista_arBe", 0f);
+                        arKi = sp.getFloat("lista_arKi", 0f);
+                    }
+                    listaKoteg = sp.getBoolean("lista_kotegelt", false);
+                    sp.edit().remove("lista_fajl").remove("lista_cel").remove("lista_ai").remove("lista_modell").remove("lista_kotegelt")
+                            .remove("lista_arBe").remove("lista_arKi").apply();
+                    new File(lf).delete();
+                }
                 path = dbPath(sp, cel);
                 if (b.kulcs.isEmpty()) {
                     throw new IllegalStateException("Nincs API-kulcs (" + b.ai + ")");
@@ -718,7 +747,7 @@ public class TartalomSzolgaltatas extends Service {
                 if (path.isEmpty() || !new File(path).isFile()) {
                     throw new IllegalStateException("Nincs meg az adatbázis: " + path);
                 }
-                kotegelt = sp.getBoolean("kotegelt", false);
+                kotegelt = lista != null ? listaKoteg : sp.getBoolean("kotegelt", false);
                 if (kotegelt && !"claude".equals(b.ai)) {
                     throw new IllegalStateException("A kötegelt mód csak Claude-dal működik – válaszd a Claude-ot, vagy kapcsold ki a kötegelt módot");
                 }
@@ -863,6 +892,17 @@ public class TartalomSzolgaltatas extends Service {
         /** A sor feltöltése az adatbázisból (csak azonosítók: 500 ezer cikk is elfér pár MB-ban). */
         void sorEpit() {
             sor = new Tartalom.Sor(new Random());
+            if (lista != null) {                                 // v1.16: csak a lista cikkei (amik még tartalomra várnak)
+                temaSzoveg = sp.getString("temak", "");
+                lapozva(" AND COALESCE(decision, '') = ''", false, (id, eld, url, cim) -> {
+                    if (lista.contains(id)) {
+                        sor.add(id, false);
+                    }
+                });
+                sor.kever();
+                naploIr("🧩", "Lista a 🧭 Triage szabályaiból: " + sor.marad() + " cikk (" + lista.size() + " kért)", "");
+                return;
+            }
             temaSzoveg = sp.getString("temak", "");
             final List<String> kws = Tartalom.temak(temaSzoveg);
             final Tartalom.LongLista talalat = new Tartalom.LongLista();
@@ -879,6 +919,9 @@ public class TartalomSzolgaltatas extends Service {
 
         /** A témák futás közbeni módosítása: a találatok újraszámolása. */
         void temaFrissit() {
+            if (lista != null) {
+                return;
+            }
             String uj = sp.getString("temak", "");
             if (uj.equals(temaSzoveg)) {
                 return;
@@ -903,6 +946,9 @@ public class TartalomSzolgaltatas extends Service {
 
         /** Félóránként: a közben gyűjtött új cikkek (az eldöntetlenek kerülnek sorra elsőként). */
         void ujCikkek() {
+            if (lista != null) {
+                return;                                          // a lista-futás csak a kért cikkeken dolgozik
+            }
             List<String> kws = Tartalom.temak(temaSzoveg);
             Cursor c = db.rawQuery("SELECT id, COALESCE(decision, '') <> '', url, COALESCE(NULLIF(orig_title, ''), title, '') FROM bookmarks WHERE "
                     + feltetel(cel) + " AND id > ?", new String[] {String.valueOf(sor.maxId())});

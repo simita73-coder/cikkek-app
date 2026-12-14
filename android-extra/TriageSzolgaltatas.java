@@ -111,7 +111,8 @@ public class TriageSzolgaltatas extends Service {
     }
 
     static String feladatNev(String f) {
-        return "profil".equals(f) ? "📊 Profilkészítés" : "megjegyzes".equals(f) ? "🗒 Megjegyzések a naplóba" : "🤖 AI-javaslatok";
+        return "profil".equals(f) ? "📊 Profilkészítés" : "megjegyzes".equals(f) ? "🗒 Megjegyzések a naplóba"
+                : "szabaly".equals(f) ? "🧩 AI-javaslatok a kijelölt szabályokra" : "🤖 AI-javaslatok";
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -235,6 +236,144 @@ public class TriageSzolgaltatas extends Service {
         }
     }
 
+    /** A javaslatra váró cikkek feltétele: eldöntetlen, (tartalommal), és még nincs javaslata / a tartalom újabb / hibás volt. */
+    static String javaslatFelt(boolean dontott, boolean csakTartalom) {
+        String tart = csakTartalom ? " AND TRIM(COALESCE(note, '')) <> ''" : "";
+        if (dontott) {
+            return "COALESCE(decision, '') <> '' AND " + kiFelt(false) + " AND COALESCE(ai_decision, '') = ''" + tart;
+        }
+        // A laptopos Triage szóközzel írja a JSON-t ("t": "…", "hiba": 1), a telefonos anélkül – mindkettőt felismeri.
+        // Újra besorolja, ha a javaslat óta tartalom készült (ai_status = OK és ai_date újabb a javaslat idejénél).
+        String d = "COALESCE(ai_detail, '')";
+        String t = "CASE WHEN instr(" + d + ", '\"t\":\"') > 0 THEN substr(" + d + ", instr(" + d + ", '\"t\":\"') + 5, 19)"
+                + " WHEN instr(" + d + ", '\"t\": \"') > 0 THEN substr(" + d + ", instr(" + d + ", '\"t\": \"') + 6, 19) ELSE '' END";
+        return "COALESCE(decision, '') = '' AND COALESCE(url, '') <> ''" + tart
+                + " AND (COALESCE(ai_decision, '') = '' OR " + d + " LIKE '%\"hiba\":1%' OR " + d + " LIKE '%\"hiba\": 1%'"
+                + " OR (COALESCE(ai_status, '') = 'OK' AND COALESCE(ai_date, '') > " + t + "))";
+    }
+
+    // ── v1.16: 🧩 a kijelölt szabályok szerinti szűrés (a 🧭 Triage fül jelölőnégyzetei) ─────────────
+
+    interface Talalat {
+        void talalat(long id, String datum);
+    }
+
+    /** A kijelölt szabályok (a „szabalySzuro” beállítás: nevek soronként) összehajtott kulcsszavai. */
+    static List<String> kijeloltKulcsszavak(SharedPreferences sp, List<Triage.Szabaly> szab) {
+        java.util.Set<String> nevek = new java.util.HashSet<>(java.util.Arrays.asList(sp.getString("szabalySzuro", "").split("\n")));
+        java.util.LinkedHashSet<String> kws = new java.util.LinkedHashSet<>();
+        for (Triage.Szabaly s : szab) {
+            if (nevek.contains(s.nev)) {
+                for (String k : s.kulcsszavak) {
+                    if (!k.trim().isEmpty()) {
+                        kws.add(k.trim());
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(kws);
+    }
+
+    /** Egy menetben: [eldöntetlen illő, ebből javaslatra váró] – a telefonon a félmilliós táblán is csak egyszer olvas végig. */
+    static int[] szabalySzamol(SQLiteDatabase d, List<String> kws) {
+        int[] n = new int[2];
+        if (kws.isEmpty()) {
+            return n;
+        }
+        String[] osz = OSZLOPOK;
+        StringBuilder w = new StringBuilder();
+        List<String> args = new ArrayList<>();
+        for (String k : kws) {
+            String m = Triage.likeMinta(k);
+            for (String o : osz) {
+                w.append(w.length() == 0 ? "" : " OR ").append(o).append(" LIKE ? ESCAPE '\\'");
+                args.add(m);
+            }
+        }
+        Cursor c = d.rawQuery("SELECT " + osz[0] + ", " + osz[1] + ", " + osz[2] + ", " + osz[3] + ", CASE WHEN " + javaslatFelt(false, false)
+                + " THEN 1 ELSE 0 END FROM bookmarks WHERE COALESCE(decision, '') = '' AND COALESCE(url, '') <> '' AND (" + w + ")", args.toArray(new String[0]));
+        try {
+            while (c.moveToNext()) {
+                if (Triage.illikBarmelyik(Triage.holSzoveg(c.getString(0), c.getString(1), c.getString(2), c.getString(3)), kws)) {
+                    n[0]++;
+                    if (c.getInt(4) != 0) {
+                        n[1]++;
+                    }
+                }
+            }
+        } finally {
+            c.close();
+        }
+        return n;
+    }
+
+    static final String[] OSZLOPOK = {"COALESCE(NULLIF(orig_title, ''), title, '')", "COALESCE(custom_tags, '') || ' ' || COALESCE(tags, '')",
+        "COALESCE(category, '')", "COALESCE(url, '')"};
+
+    /** A szabályhoz illő cikkek: SQLite-előszűrés (LIKE), majd pontos, ékezetfüggetlen egyezés a címben, címkékben, kategóriában, webcímben. */
+    static int szabalyTalalat(SQLiteDatabase d, String felt, List<String> kws, Talalat f) {
+        if (kws.isEmpty()) {
+            return 0;
+        }
+        String[] osz = OSZLOPOK;
+        StringBuilder w = new StringBuilder();
+        List<String> args = new ArrayList<>();
+        for (String k : kws) {
+            String m = Triage.likeMinta(k);
+            for (String o : osz) {
+                w.append(w.length() == 0 ? "" : " OR ").append(o).append(" LIKE ? ESCAPE '\\'");
+                args.add(m);
+            }
+        }
+        Cursor c = d.rawQuery("SELECT id, COALESCE(NULLIF(pub_date, ''), add_date, ''), " + osz[0] + ", " + osz[1] + ", " + osz[2] + ", " + osz[3]
+                + " FROM bookmarks WHERE " + felt + " AND (" + w + ")", args.toArray(new String[0]));
+        int n = 0;
+        try {
+            while (c.moveToNext()) {
+                if (Triage.illikBarmelyik(Triage.holSzoveg(c.getString(2), c.getString(3), c.getString(4), c.getString(5)), kws)) {
+                    n++;
+                    if (f != null) {
+                        f.talalat(c.getLong(0), c.getString(1) == null ? "" : c.getString(1));
+                    }
+                }
+            }
+        } finally {
+            c.close();
+        }
+        return n;
+    }
+
+    /**
+     * A 🧭 Triage fül számai: szabályonként a javaslatra kijelölt fájlok (cel_…) eldöntetlen cikkei és ebből a még
+     * javaslatra várók. Szabálynév → [eldöntetlen, vár].
+     */
+    static Map<String, int[]> szabalySzamok(Context ctx) {
+        SharedPreferences sp = prefs(ctx);
+        List<Triage.Szabaly> szab = szabalyok(sp);
+        Map<String, int[]> out = new LinkedHashMap<>();
+        for (Triage.Szabaly s : szab) {
+            out.put(s.nev, new int[2]);
+        }
+        for (String c : CELOK) {
+            String p = path(sp, c);
+            if (!be(sp, "cel_" + c) || p.isEmpty() || !new File(p).isFile()) {
+                continue;
+            }
+            SQLiteDatabase d = nyit(p, false);
+            try {
+                for (Triage.Szabaly s : szab) {
+                    int[] x = out.get(s.nev);
+                    int[] r = szabalySzamol(d, s.kulcsszavak);
+                    x[0] += r[0];
+                    x[1] += r[1];
+                }
+            } finally {
+                d.close();
+            }
+        }
+        return out;
+    }
+
     /** A „ki döntött” feltétel: saját (en, üres) és – ha kéred – az AI-é, amit jóváhagytál (ai_ok). */
     static String kiFelt(boolean aiOk) {
         return aiOk ? "COALESCE(decided_by, '') IN ('en', '', 'ai_ok')" : "COALESCE(decided_by, '') IN ('en', '')";
@@ -335,6 +474,7 @@ public class TriageSzolgaltatas extends Service {
         r.put("kerdesHatar", sp.getInt("kerdesHatar", 50));
         r.put("kerdesMax", sp.getInt("kerdesMax", 30));
         r.put("megjMax", sp.getInt("megjMax", 200));
+        r.put("szabalySzuro", sp.getString("szabalySzuro", ""));        // v1.16: a 🧩 kijelölt szabályok (soronként)
         SharedPreferences tt = TartalomSzolgaltatas.prefs(ctx);
         JSObject aik = new JSObject();
         for (String ai : Triage.AI) {
@@ -627,21 +767,17 @@ public class TriageSzolgaltatas extends Service {
 
         /** A besorolandó cikkek feltétele: eldöntetlen, (tartalommal), és még nincs javaslata / a tartalom újabb / hibás volt. */
         String feltetel(boolean dontott) {
-            String tart = be(sp, "csakTartalom") ? " AND TRIM(COALESCE(note, '')) <> ''" : "";
-            if (dontott) {
-                return "COALESCE(decision, '') <> '' AND " + kiFelt(false) + " AND COALESCE(ai_decision, '') = ''" + tart;
-            }
-            // A laptopos Triage szóközzel írja a JSON-t ("t": "…", "hiba": 1), a telefonos anélkül – mindkettőt felismeri.
-            // Újra besorolja, ha a javaslat óta tartalom készült (ai_status = OK és ai_date újabb a javaslat idejénél).
-            String d = "COALESCE(ai_detail, '')";
-            String t = "CASE WHEN instr(" + d + ", '\"t\":\"') > 0 THEN substr(" + d + ", instr(" + d + ", '\"t\":\"') + 5, 19)"
-                    + " WHEN instr(" + d + ", '\"t\": \"') > 0 THEN substr(" + d + ", instr(" + d + ", '\"t\": \"') + 6, 19) ELSE '' END";
-            return "COALESCE(decision, '') = '' AND COALESCE(url, '') <> ''" + tart
-                    + " AND (COALESCE(ai_decision, '') = '' OR " + d + " LIKE '%\"hiba\":1%' OR " + d + " LIKE '%\"hiba\": 1%'"
-                    + " OR (COALESCE(ai_status, '') = 'OK' AND COALESCE(ai_date, '') > " + t + "))";
+            return feltetel(dontott, be(sp, "csakTartalom"));
+        }
+
+        String feltetel(boolean dontott, boolean csakTartalom) {
+            return javaslatFelt(dontott, csakTartalom);
         }
 
         List<Tetel> sor(Map<String, SQLiteDatabase> dbs, int n) {
+            if ("szabaly".equals(feladat)) {
+                return szabalySor(dbs, n);
+            }
             boolean veletlen = be(sp, "veletlen");
             List<Tetel> eld = new ArrayList<>();
             List<Tetel> dnt = new ArrayList<>();
@@ -682,7 +818,7 @@ public class TriageSzolgaltatas extends Service {
         Triage.Cikk cikk(SQLiteDatabase d, long id) {
             Cursor c = d.rawQuery("SELECT COALESCE(uid, ''), COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(NULLIF(domain, ''), source, ''), "
                     + "COALESCE(NULLIF(pub_date, ''), add_date, ''), COALESCE(category, ''), COALESCE(NULLIF(TRIM(custom_tags), ''), tags, ''), "
-                    + "COALESCE(note, ''), COALESCE(decision, '') FROM bookmarks WHERE id = ?", new String[] {String.valueOf(id)});
+                    + "COALESCE(note, ''), COALESCE(decision, ''), COALESCE(url, '') FROM bookmarks WHERE id = ?", new String[] {String.valueOf(id)});
             try {
                 if (!c.moveToFirst()) {
                     return null;
@@ -697,10 +833,40 @@ public class TriageSzolgaltatas extends Service {
                 k.cimkek = c.getString(5);
                 k.osszefoglalo = c.getString(6);
                 k.dontes = c.getString(7);
+                k.url = c.getString(8);
                 return k;
             } finally {
                 c.close();
             }
+        }
+
+        /**
+         * v1.16: a 🧩 kijelölt szabályok cikkei (a címben, címkékben, kategóriában vagy a webcímben illik egy kulcsszavuk),
+         * a javaslatra várók közül – tartalom nélkül is (a 3 AI a cím alapján dönt), a már eldöntöttek nélkül.
+         */
+        List<Tetel> szabalySor(Map<String, SQLiteDatabase> dbs, int n) {
+            List<String> kws = kijeloltKulcsszavak(sp, szabalyok(sp));
+            if (kws.isEmpty()) {
+                okVege = "Nincs kijelölt szabály (vagy nincs kulcsszava)";
+                return new ArrayList<>();
+            }
+            boolean veletlen = be(sp, "veletlen");
+            List<Tetel> out = new ArrayList<>();
+            for (Map.Entry<String, SQLiteDatabase> e : dbs.entrySet()) {
+                szabalyTalalat(e.getValue(), feltetel(false, false), kws, (id, dt) -> {
+                    Tetel t = new Tetel();
+                    t.cel = e.getKey();
+                    t.id = id;
+                    t.datum = dt;
+                    out.add(t);
+                });
+            }
+            if (veletlen) {
+                Collections.shuffle(out, new Random());
+            } else {
+                out.sort((a, b) -> b.datum.compareTo(a.datum));
+            }
+            return new ArrayList<>(out.subList(0, Math.min(n, out.size())));
         }
 
         void javaslat() throws Exception {
@@ -747,7 +913,9 @@ public class TriageSzolgaltatas extends Service {
                 naploIr("🤖", ossz + " cikk · " + String.join(", ", profilok.keySet()) + " · " + szab.size() + " szabály · "
                         + idx.meret() + " korábbi döntés", "");
                 if (ossz == 0) {
-                    okVege = "✅ Nincs besorolandó cikk";
+                    if (okVege.isEmpty()) {
+                        okVege = "✅ Nincs besorolandó cikk";
+                    }
                     return;
                 }
                 for (Tetel t : sor) {
@@ -762,7 +930,7 @@ public class TriageSzolgaltatas extends Service {
                     }
                     allapot(TartalomSzolgaltatas.celFajlNev(t.cel) + ": " + Triage.vag(c.cim, 90));
                     jelez(false);
-                    List<Triage.Szabaly> illo = Triage.illo(szab, c.cim, c.cimkek, c.kategoria);
+                    List<Triage.Szabaly> illo = Triage.illo(szab, c.cim, c.cimkek, c.kategoria, c.url);
                     List<Triage.Dontes> has = idx.keres(c.cim, c.cimkek, c.kategoria, Math.max(k, 3), c.uid);
                     String user = Triage.besorolUser(c, illo, Triage.hasonloSzoveg(has.subList(0, Math.min(k, has.size()))));
                     Map<String, Triage.Velemeny> per = egyCikk(ex, modellek, profilok, szSzoveg, hatar, user);

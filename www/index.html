@@ -381,6 +381,9 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 /* 🧭 Triage fül (v1.8) */
 .tg-lista{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);overflow:hidden}
 .tg-lista:empty{display:none}
+.tg-kij-n{display:flex;align-items:center;gap:6px}
+.tg-kij-n input{width:20px;height:20px;flex:none}
+.tg-szam{color:var(--amber);font-weight:600}
 .tg-ai{border:1px solid var(--border2);border-radius:var(--r2);padding:4px 8px;margin-bottom:6px}
 .tg-mini{background:var(--bg3);border:1px solid var(--border2);color:var(--txt);border-radius:6px;font-size:12px;padding:2px 8px}
 .tg-edit{display:flex;flex-direction:column;gap:6px;border:1px solid var(--blue);border-radius:var(--r2);padding:8px}
@@ -518,7 +521,7 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
       <div class="check-row"><input type="checkbox" id="chk-url"><label for="chk-url">🔗 URL</label></div>
       <div class="check-row"><input type="checkbox" id="chk-note"><label for="chk-note">📝 AI jegyzet <small style="color:var(--txt3)">(lassabb)</small></label></div>
       <div class="check-row" style="border-bottom:none"><input type="checkbox" id="chk-word"><label for="chk-word">🔤 Teljes szó egyezés</label></div>
-      <p class="info" style="margin-top:8px">A kereséshez legalább 3 karakter kell. Az ékezetes betűk kis- és nagybetűs alakja is egyezik (pl. „őrült" = „ŐRÜLT"). A bejelölés megmarad.</p>
+      <p class="info" style="margin-top:8px">A kereséshez legalább 3 karakter kell. Az ékezetes betűk kis- és nagybetűs alakja is egyezik (pl. „őrült" = „ŐRÜLT"). Több szót vesszővel választhatsz el: „sport, foci, kézilabda” = bármelyik (VAGY); vessző nélkül az egészet egyben keresi. A bejelölés megmarad.</p>
     </div>
   </div>
 </div>
@@ -1103,7 +1106,18 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
             <textarea id="tg-raw" class="txt-input mono" rows="14" spellcheck="false"></textarea>
             <button class="big-btn2" id="tg-raw-ment">💾 Szöveg mentése</button>
           </div>
-          <div class="info">A fájl: Cikkek/Triage/szabalyaim.txt – a laptopon bármilyen szövegszerkesztővel is szerkeszthető. A kártyán 🧩 jelzi az illő szabályt; a 📌 gombbal a cikk egy szabály példája lesz.</div>
+          <div class="info">A fájl: Cikkek/Triage/szabalyaim.txt – a laptopon bármilyen szövegszerkesztővel is szerkeszthető. A kártyán 🧩 jelzi az illő szabályt; a 📌 gombbal a cikk egy szabály példája lesz. A kulcsszavakat a címben, a címkékben, a rovatban és (v1.16) a webcímben keresi, ékezettől függetlenül.</div>
+          <div class="field-label" style="margin-top:12px">🧩 A kijelölt szabályokra (a négyzettel jelöld ki)</div>
+          <div class="box" id="tg-kij-info">–</div>
+          <button class="big-btn2" id="tg-kij-mutat">👁 Megnézem a főoldalon</button>
+          <button class="big-btn" id="tg-kij-triage">🧭 Triage a kijelöltekre (a cím alapján)</button>
+          <div class="field-label">📝 Tartalom az olvasásra javasoltakhoz és a bizonytalanokhoz – ezzel az AI-val:</div>
+          <div class="seg" id="tg-kij-ai"><button data-ai="koteg">📦 Claude kötegelt</button><button data-ai="claude">Claude</button><button data-ai="openai">GPT</button><button data-ai="gemini">Gemini</button></div>
+          <div class="box" id="tg-kij-tart">–</div>
+          <button class="big-btn2" id="tg-kij-tartalom">📝 Tartalom, majd 🧭 Triage</button>
+          <div class="box" id="tg-lanc" style="display:none"></div>
+          <button class="big-btn2" id="tg-lanc-stop" style="display:none">✖ A lánc megszakítása</button>
+          <div class="info">A modell és az ár a 📝 Tartalom fülön választott (AI-nként megjegyezve); a kötegelt mód csak Claude-dal megy – olcsóbb, de órákig tarthat. A lánc az app bezárása után is folytatódik: ha a köteg visszajött, a következő megnyitáskor magától indul a 🧭. A 🧭 csak javasol – a jóváhagyás az 🤖 AI fülön marad.</div>
         </div>
 
         <div class="section">

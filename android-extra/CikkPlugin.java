@@ -388,9 +388,21 @@ public class CikkPlugin extends Plugin {
         new Thread(() -> {
             Cursor c = null;
             try {
-                String needle = call.getString("needle", "").toLowerCase(HU);
+                // v1.16: több keresett szó (VAGY) · fold: ékezet- és elválasztófüggetlen egyezés (a 🧩 szabályokhoz)
+                boolean fold = Boolean.TRUE.equals(call.getBoolean("fold", false));
+                List<String> needles = new ArrayList<>();
+                JSArray na = call.getArray("needles");
+                if (na != null && na.length() > 0) {
+                    for (int i = 0; i < na.length(); i++) {
+                        String x = na.getString(i);
+                        if (x != null && !x.trim().isEmpty()) {
+                            needles.add(fold ? Tartalom.fold(x).trim() : x.toLowerCase(HU));
+                        }
+                    }
+                } else {
+                    needles.add(fold ? Tartalom.fold(call.getString("needle", "")).trim() : call.getString("needle", "").toLowerCase(HU));
+                }
                 boolean word = Boolean.TRUE.equals(call.getBoolean("word", false));
-                String wordNeedle = " " + needle + " ";
                 c = db.rawQuery(call.getString("sql"), textArgs(call.getArray("params")));
                 int cols = c.getColumnCount();
                 IdList ids = new IdList();
@@ -406,8 +418,11 @@ public class CikkPlugin extends Plugin {
                         if (s == null || s.isEmpty()) {
                             continue;
                         }
-                        String ls = s.toLowerCase(HU);
-                        hit = word ? (" " + ls + " ").contains(wordNeedle) : ls.contains(needle);
+                        String ls = fold ? Tartalom.fold(s) : s.toLowerCase(HU);
+                        for (int k = 0; k < needles.size() && !hit; k++) {
+                            String nd = needles.get(k);
+                            hit = !nd.isEmpty() && (word ? (" " + ls + " ").contains(" " + nd + " ") : ls.contains(nd));
+                        }
                     }
                     if (hit) {
                         ids.add(c.getLong(0));
@@ -1112,7 +1127,7 @@ public class CikkPlugin extends Plugin {
     private static final String[] TRIAGE_BOOL = {"forr_hr", "forr_hb", "forr_bm", "forr_naplo", "d_indok", "d_nelkul", "d_aiok",
         "cel_hr", "cel_hb", "cel_bm", "csakTartalom", "veletlen", "dontottekIs", "ai_openai", "ai_claude", "ai_gemini"};
     private static final String[] TRIAGE_STR = {"hrPath", "hbPath", "bmPath", "naploPath", "triageDir",
-        "m_openai", "m_claude", "m_gemini", "pm_openai", "pm_claude", "pm_gemini", "arak"};
+        "m_openai", "m_claude", "m_gemini", "pm_openai", "pm_claude", "pm_gemini", "arak", "szabalySzuro"};
     private static final Object[][] TRIAGE_INT = {{"adag", 100, 50000}, {"db", 1, 500000}, {"hasonlo", 0, 20},
         {"kerdesHatar", 0, 100}, {"kerdesMax", 0, 1000}, {"megjMax", 1, 100000}};
 
@@ -1899,6 +1914,90 @@ public class CikkPlugin extends Plugin {
             try (java.io.FileOutputStream o = new java.io.FileOutputStream(f, true)) {
                 o.write(uj.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    // ------------------------------------------------------------------ v1.16: 🧩 szabályok szerinti Triage és tartalom
+
+    /** Szabályonként: a javaslatra kijelölt fájlok eldöntetlen cikkei és ebből a javaslatra várók ({nev: [eldöntetlen, vár]}). */
+    @PluginMethod
+    public void triageSzabalySzamok(PluginCall call) {
+        new Thread(() -> {
+            try {
+                JSObject r = new JSObject();
+                for (Map.Entry<String, int[]> e : TriageSzolgaltatas.szabalySzamok(getContext()).entrySet()) {
+                    JSArray a = new JSArray();
+                    a.put(e.getValue()[0]);
+                    a.put(e.getValue()[1]);
+                    r.put(e.getKey(), a);
+                }
+                JSObject o = new JSObject();
+                o.put("szamok", r);
+                call.resolve(o);
+            } catch (Exception e) {
+                call.reject(msg(e));
+            }
+        }, "szabaly-szamok").start();
+    }
+
+    /**
+     * 📝 Tartalom egy azonosító-listára (a 🧩 kijelölt szabályok bizonytalan / olvasásra javasolt cikkei), a megadott AI-val –
+     * a 📝 Tartalom fül beállításait (AI, modell, cél, kötegelt) nem írja át: ez egyetlen futásra szól.
+     */
+    @PluginMethod
+    public void tartalomLista(PluginCall call) {
+        try {
+            if (TartalomSzolgaltatas.fut()) {
+                call.reject("Már fut a tartalomírás – várd meg, vagy állítsd le");
+                return;
+            }
+            String cel = call.getString("cel", "hr");
+            String ai = call.getString("ai", "claude");
+            String modell = call.getString("modell", "");
+            boolean kotegelt = Boolean.TRUE.equals(call.getBoolean("kotegelt", false));
+            JSArray ids = call.getArray("ids");
+            SharedPreferences sp = TartalomSzolgaltatas.prefs(getContext());
+            if (!AI_NEVEK.contains(ai)) {
+                call.reject("Ismeretlen AI: " + ai);
+                return;
+            }
+            if (sp.getString("kulcs_" + ai, "").trim().isEmpty()) {
+                call.reject("Nincs megadva API-kulcs ehhez: " + ai + " (a 📝 Tartalom fülön mentheted)");
+                return;
+            }
+            if (kotegelt && !"claude".equals(ai)) {
+                call.reject("A kötegelt mód csak Claude-dal működik");
+                return;
+            }
+            String path = TartalomSzolgaltatas.dbPath(sp, cel);
+            if (path.isEmpty() || !new File(path).isFile()) {
+                call.reject("Nincs meg az adatbázis: " + path);
+                return;
+            }
+            if (ids == null || ids.length() == 0) {
+                call.reject("Nincs cikk a listában");
+                return;
+            }
+            File f = new File(getContext().getFilesDir(), "tartalom_lista.txt");
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < ids.length(); i++) {
+                b.append(ids.getLong(i)).append('\n');
+            }
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(f, false)) {
+                o.write(b.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            Double be = call.getDouble("arBe");
+            Double ki = call.getDouble("arKi");
+            sp.edit().putString("lista_fajl", f.getAbsolutePath()).putString("lista_cel", cel).putString("lista_ai", ai)
+                    .putString("lista_modell", modell).putBoolean("lista_kotegelt", kotegelt)
+                    .putFloat("lista_arBe", be == null ? -1f : be.floatValue()).putFloat("lista_arKi", ki == null ? -1f : ki.floatValue())
+                    .commit();
+            Intent i = new Intent(getContext(), TartalomSzolgaltatas.class);
+            i.setAction(TartalomSzolgaltatas.M_INDIT);
+            ContextCompat.startForegroundService(getContext(), i);
             call.resolve();
         } catch (Exception e) {
             call.reject(msg(e));

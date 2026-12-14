@@ -9,7 +9,7 @@ import { createCsere } from './csere.js';
 import { createSettingsTabs } from './settings-tabs.js';
 import { createGyujtoTab } from './gyujto-ful.js';
 import { createTartalomTab } from './tartalom-ful.js';
-import { createTriageTab, illoSzabalyok, szabalyIndok, CSOPORT_NEV } from './triage-ful.js';
+import { createTriageTab, illoSzabalyok, szabalyIndok, CSOPORT_NEV, foldHu, foldMinta } from './triage-ful.js';
 import { ALAP_FEEDS } from './alap-feeds.js';
 import { createMhtml, mhtmlOsszegzes } from './mhtml.js';
 import { createMhtmlTomeg } from './mhtml-tomeg.js';
@@ -688,6 +688,10 @@ function baseWhere(withMode = true, missD = miss) {
 function likeMinta(text) {
   return '%' + Array.from(text).map(ch => (ch.charCodeAt(0) > 127 ? '_' : /[%_\\]/.test(ch) ? '\\' + ch : ch)).join('') + '%';
 }
+// v1.16: vessző = VAGY („sport, foci, kézilabda” → bármelyik); a 2 betűnél rövidebb részek kimaradnak
+function keresReszek(text) { return String(text || '').split(',').map(x => x.trim()).filter(x => x.length >= 2); }
+// v1.16: a 🧩 szabály 👁 Megnézem gombja ékezet- és elválasztófüggetlenül keres (mint maguk a szabályok); gépeléskor visszaáll
+let keresFold = false;
 
 async function loadRecords(focusId) {
   if (!DBS[act].open) { allIds = []; idx = 0; cur = null; showEmpty(); return; }
@@ -701,15 +705,18 @@ async function loadRecords(focusId) {
   const text = $('search-input').value.trim();
   let res;
   try {
-    if (text.length >= 3) {
+    const reszek = keresReszek(text);
+    if (text.length >= 3 && reszek.length) {
       const fc = FIELD_COL();
       const cols = searchFields().map(f => fc[f]);
       // v1.13.1: előszűrés az SQLite-ban (LIKE: az ékezetes betű helyén „_” = bármely 1 betű) – így a 0,5 millió
       // sorból csak a jelöltek jutnak át a natív oldalra; a pontos (magyar kis-nagybetűs) egyezést a natív rész dönti el.
-      const minta = likeMinta(text);
-      const w2 = [...where, '(' + cols.map(c => `${c} LIKE ? ESCAPE '\\'`).join(' OR ') + ')'];
-      const p2 = [...params, ...cols.map(() => minta)];
-      res = await NATIVE.searchIds({ db: act, sql: `SELECT id, ${cols.join(', ')} FROM bookmarks WHERE ${w2.join(' AND ')} ${order}`, params: p2, needle: text, word: $('chk-word').checked, shuffle });
+      // v1.16: több rész (vessző) = VAGY; 🧩 módban ékezetfüggetlen minta.
+      const mintak = reszek.map(r => (keresFold ? foldMinta(r) : likeMinta(r)));
+      const w2 = [...where, '(' + mintak.flatMap(() => cols.map(c => `${c} LIKE ? ESCAPE '\\'`)).join(' OR ') + ')'];
+      const p2 = [...params, ...mintak.flatMap(m => cols.map(() => m))];
+      res = await NATIVE.searchIds({ db: act, sql: `SELECT id, ${cols.join(', ')} FROM bookmarks WHERE ${w2.join(' AND ')} ${order}`, params: p2,
+        needle: reszek[0], needles: reszek, fold: keresFold, word: $('chk-word').checked, shuffle });
     } else {
       res = await NATIVE.queryIds({ db: act, sql: `SELECT id FROM bookmarks WHERE ${where.join(' AND ')} ${order}`, params, shuffle });
     }
@@ -862,7 +869,7 @@ function paintCard(r) {
       (r.ai_reason ? `<div class="ai-why">${esc(r.ai_reason)}</div>` : '') + '</div>';
   }
   // v1.8: 🧩 az illő saját szabályok, 🆕 új eset (nincs rá szabály és hasonló indokolt döntés)
-  const illo = illoSzabalyok(triageTab.szabalyok(), r.orig_title || r.title, r.custom_tags || r.tags, r.category);
+  const illo = illoSzabalyok(triageTab.szabalyok(), r.orig_title || r.title, r.custom_tags || r.tags, r.category, r.url);
   let ujEset = false; try { ujEset = JSON.parse(r.ai_detail || '{}').uj === 1; } catch { /* nincs */ }
   if (illo.length || ujEset) {
     th += `<div class="card-szab">${illo.map(x => `🧩 ${esc(x.nev)} → ${esc(CSOPORT_NEV[x.csoport] || x.csoport)}`).join(' · ')}${ujEset && !illo.length ? '🆕 Új eset – nincs rá szabály és hasonló indokolt döntés: érdemes indokolni' : ''}</div>`;
@@ -1135,13 +1142,14 @@ $('btn-mode-ai').onclick = () => {
 
 // ── keresés ─────────────────────────────────────────────────────────────────────
 $('search-input').addEventListener('input', () => {
+  keresFold = false;
   const q0 = $('search-input').value;
   $('search-clear').style.display = q0 ? 'block' : 'none';
   clearTimeout(searchTimer);
   const t = q0.trim();
   if (t.length === 0 || t.length >= 3) searchTimer = setTimeout(() => loadRecords(), 450);
 });
-$('search-clear').onclick = () => { $('search-input').value = ''; $('search-clear').style.display = 'none'; loadRecords(); };
+$('search-clear').onclick = () => { keresFold = false; $('search-input').value = ''; $('search-clear').style.display = 'none'; loadRecords(); };
 function paintSearchBtn() {
   const names = [['chk-title', 'Cím'], ['chk-tags', 'Címke'], ['chk-source', 'Rovat'], ['chk-domain', 'Domain'], ['chk-date', 'Dátum'], ['chk-url', 'URL'], ['chk-note', 'Jegyzet']];
   const n = names.filter(([id]) => $(id).checked).map(([, t]) => t);
@@ -1181,7 +1189,7 @@ async function doDecide(decision, by = 'en') {
     const off = r.decision === decision && by === 'en';
     let reason = $('reason-input').value.trim();
     // v1.8: ha nem írtál indoklást, és illik rá egy saját szabály, annak az indoka kerül a cikkhez (🧭 Triage – kapcsolható)
-    if (!reason && !off && triageTab.autoIndokBe()) reason = szabalyIndok(triageTab.szabalyok(), decision, r.orig_title || r.title, r.custom_tags || r.tags, r.category);
+    if (!reason && !off && triageTab.autoIndokBe()) reason = szabalyIndok(triageTab.szabalyok(), decision, r.orig_title || r.title, r.custom_tags || r.tags, r.category, r.url);
     lastAction = { type: 'state', snap: snapOf(r) };
     await saveState(r, off ? { decision: '', decided_by: '', decided_at: '', reason } : { decision, decided_by: by, decided_at: tsNow(), reason });
     scheduleStats();
@@ -1839,6 +1847,20 @@ const triageTab = createTriageTab({
   openTab: tab => { showSettings().then(() => setTabs.show(tab)); },
   // a szabályok vagy a döntések változtak: a látott kártya és a számok frissülnek
   onValtozas: csakKartya => { if (currentRec()) renderCard(); if (!csakKartya) scheduleStats(0); },
+  aiLimit: () => aiLimit,
+  act: () => act,
+  // v1.16: 🧩 👁 Megnézem – a főoldalon a szabály kulcsszavai (VAGY), ékezetfüggetlenül, a címben, címkében, rovatban, webcímben
+  szabalyMutat: async (db, kulcsszavak, nev) => {
+    ['chk-title', 'chk-tags', 'chk-source', 'chk-url'].forEach(id => { $(id).checked = true; });
+    ['chk-domain', 'chk-date', 'chk-note', 'chk-word'].forEach(id => { $(id).checked = false; });
+    lsSet('ck_search', SEARCH_CHKS.filter(id => $(id).checked).join(',')); paintSearchBtn();
+    $('search-input').value = kulcsszavak.join(', '); $('search-clear').style.display = 'block';
+    keresFold = true;
+    while (modalStack.length) closeModal(modalStack[modalStack.length - 1]);
+    if (db !== act && DBS[db] && DBS[db].open) { act = db; lsSet('ck_act', act); paintDbSwitch(); clearRovat(); }
+    await setMode('all');
+    toast(`🧩 ${nev}: ${fmt(allIds.length)} eldöntetlen cikk (${DB_FILES[act] || act}) – ékezettől függetlenül`, 3500);
+  },
 });
 $('btn-pelda').onclick = () => { const r = currentRec(); if (r) triageTab.peldaKartyarol(r); };
 

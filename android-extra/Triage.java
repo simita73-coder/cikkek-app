@@ -234,9 +234,13 @@ public final class Triage {
 
     /** Az illő szabályok: valamelyik kulcsszava benne van a címben, a címkékben vagy a kategóriában (ékezettől függetlenül). */
     public static List<Szabaly> illo(List<Szabaly> sz, String cim, String cimkek, String kategoria) {
+        return illo(sz, cim, cimkek, kategoria, "");
+    }
+
+    /** v1.16: a webcímben is keres (pl. penzcentrum.hu/sport/… → „sport”). */
+    public static List<Szabaly> illo(List<Szabaly> sz, String cim, String cimkek, String kategoria, String url) {
         List<Szabaly> out = new ArrayList<>();
-        String hol = " " + Tartalom.fold((cim == null ? "" : cim) + " " + (cimkek == null ? "" : cimkek) + " "
-                + (kategoria == null ? "" : kategoria)) + " ";
+        String hol = holSzoveg(cim, cimkek, kategoria, url);
         for (Szabaly s : sz) {
             for (String k : s.kulcsszavak) {
                 if (!k.isEmpty() && hol.contains(k)) {
@@ -246,6 +250,48 @@ public final class Triage {
             }
         }
         return out;
+    }
+
+    /** A keresés helye: a cím, a címkék, a kategória és a webcím, összehajtva (kisbetű, ékezet nélkül), szóközzel keretezve. */
+    public static String holSzoveg(String cim, String cimkek, String kategoria, String url) {
+        return " " + Tartalom.fold((cim == null ? "" : cim) + " " + (cimkek == null ? "" : cimkek) + " "
+                + (kategoria == null ? "" : kategoria) + " " + (url == null ? "" : url)) + " ";
+    }
+
+    /** Illik-e valamelyik (már összehajtott) kulcsszó. */
+    public static boolean illikBarmelyik(String hol, List<String> kulcsszavak) {
+        for (String k : kulcsszavak) {
+            if (!k.isEmpty() && hol.contains(k)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * SQLite LIKE-előszűrő egy összehajtott kulcsszóhoz: a magánhangzók és a nem-ASCII betűk helyén „_” (bármely betű –
+     * így az ékezetes és a nagybetűs alak is átmegy), az elválasztók helyén „%”. Bővebb a pontos egyezésnél, sosem szűkebb.
+     */
+    public static String likeMinta(String foldKulcs) {
+        StringBuilder b = new StringBuilder("%");
+        for (int i = 0; i < foldKulcs.length(); i++) {
+            char ch = foldKulcs.charAt(i);
+            if (ch == ' ') {
+                if (b.charAt(b.length() - 1) != '%') {
+                    b.append('%');
+                }
+            } else if (ch > 127 || "aeiou".indexOf(ch) >= 0) {
+                b.append('_');
+            } else if (ch == '%' || ch == '_' || ch == '\\') {
+                b.append('\\').append(ch);
+            } else {
+                b.append(ch);
+            }
+        }
+        if (b.charAt(b.length() - 1) != '%') {
+            b.append('%');
+        }
+        return b.toString();
     }
 
     static final Map<String, String> CSOPORT = new HashMap<>();
@@ -537,6 +583,7 @@ public final class Triage {
         public String cimkek = "";
         public String osszefoglalo = "";
         public String dontes = "";           // a saját döntésed (a pontosságméréshez), egyébként üres
+        public String url = "";              // v1.16: a szabályok a webcímben is keresnek
     }
 
     public static String besorolUser(Cikk c, List<Szabaly> illo, String hasonlo) {

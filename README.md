@@ -1,4 +1,4 @@
-# Cikkek – v1.15
+# Cikkek – v1.16
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -212,6 +212,14 @@ profilhoz (erősebb) és a besoroláshoz (olcsóbb).
   (utána a hasonló korábbi döntéseidet, végül a profilt). Szerkeszthető űrlapon vagy 📝 szövegként.
   A kártyán: 🧩 az illő szabály, 🆕 új eset (nincs illő szabály és indokolt hasonló döntés). Döntéskor az illő szabály
   indoklása magától az indoklásba kerül (kapcsolóval, alap: be). 📌 (az indoklás sorában): a cikk példának egy szabályhoz.
+- **🧩 A kijelölt szabályokra (v1.16):** a szabályok négyzettel kijelölhetők; mellettük: hány eldöntetlen cikkre
+  illenek és ebből hány vár javaslatra. A kulcsszavakat a címben, a címkékben, a rovatban és a **webcímben** keresi
+  (ékezettől, kis-nagybetűtől, elválasztótól függetlenül – a kártya 🧩 jele is). **👁 Megnézem**: a főoldalon kiszűri
+  (vesszővel, VAGY). **🧭 Triage a kijelöltekre**: csak ezekre a cikkekre javasol a 3 AI, a cím alapján is (a
+  „csak tartalommal” kapcsoló itt nem számít; az „Egy futás” száma igen). **📝 Tartalom, majd 🧭 Triage**: tartalom a
+  kijelölt szabályok olvasásra javasolt és bizonytalan (a határ alatti %) cikkeihez, a választott AI-val (alap: 📦 Claude
+  kötegelt; a modell és az ár a 📝 Tartalom fül szerint, a fül beállításai nem változnak), fájlonként; utána – kötegnél
+  a visszaérkezés után, akár a következő megnyitáskor – magától indul a 🧭 ezekre (a friss tartalommal újra besorol).
 - **❓ Kérdések:** ahol az AI-k bizonytalanok (közös % a határ alatt, alap 50, vagy nem egyhangúak), 2–3 mondatban
   leírják, mi hiányzik a profilodból (legfeljebb 30 / futás). A listában válaszolsz (ez lesz az indoklás és a
   döntés), ➕ Szabálynak gombbal szabály is lehet belőle.
@@ -332,6 +340,10 @@ valódi SQLite-tal (profil, javaslat, kérdés, AI kiesése, leállítás, megje
 v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, keretbeli gomb, takaró, görgetés, képek, MHTML).
 
 ## Verziók
+
+- **v1.16** – 🧭 Triage a kijelölt 🧩 szabályokra (jelölőnégyzet + darabszám, 👁 Megnézem, 🧭 a cím alapján, 📝 tartalom
+  a bizonytalanokhoz és az olvasnivalókhoz → majd 🧭, lánc a kötegen át); a szabályok a webcímben is keresnek;
+  a főoldali kereső: vessző = VAGY (`sport, foci, kézilabda`).
 
 - **v1.15** – 👆 tanító mód: a felugró ablakok megtanítása koppintással (kattintás szövegre vagy kijelölőre,
   eltüntetés, koordináta → rules.txt); új szabálytípus: `domain | click | kijelölő`; a `css` szabály az azonos eredetű
