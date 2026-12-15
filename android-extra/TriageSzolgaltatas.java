@@ -545,6 +545,8 @@ public class TriageSzolgaltatas extends Service {
         r.put("db", sp.getInt("db", 1000));
         r.put("hasonlo", sp.getInt("hasonlo", 8));
         r.put("kerdesHatar", sp.getInt("kerdesHatar", 50));
+        r.put("kerdesSzint", sp.getInt("kerdesSzint", 1));               // v1.18
+        r.put("lepcsoSzint", sp.getInt("lepcsoSzint", 3));               // v1.18
         r.put("kerdesMax", sp.getInt("kerdesMax", 30));
         r.put("megjMax", sp.getInt("megjMax", 200));
         r.put("lepcsoHatar", sp.getInt("lepcsoHatar", 80));             // v1.17: 🪜 az első kör bizonyossági határa
@@ -1011,15 +1013,15 @@ public class TriageSzolgaltatas extends Service {
             // v1.17 🪜 lépcsős mód: az első körben csak egy AI (a Claude, ha be van kapcsolva) – a 2. kör a többi
             boolean masodik = "masodik".equals(feladat);
             boolean lepcsos = !masodik && be(sp, "lepcsos") && modellek.size() > 1;
-            int lepcsoHatar = sp.getInt("lepcsoHatar", 80);
+            int lepcsoHatar = sp.getInt("lepcsoSzint", 3);          // v1.18: szint (ennyi vagy alatta → 2. kör)
             if (lepcsos) {
                 String elso = modellek.containsKey("claude") ? "claude" : modellek.keySet().iterator().next();
                 modellek.keySet().retainAll(java.util.Collections.singleton(elso));
-                naploIr("🪜", "Lépcsős mód: első kör – " + Triage.NEV.get(elso), "a " + lepcsoHatar + "% alatti / kérdéses cikkek 2. körre várnak");
+                naploIr("🪜", "Lépcsős mód: első kör – " + Triage.NEV.get(elso), "a " + lepcsoHatar + "-es szintű vagy bizonytalanabb / kérdéses cikkek 2. körre várnak");
             }
             List<Triage.Szabaly> szab = szabalyok(sp);
             String szSzoveg = Triage.szabalySzoveg(szab);
-            int hatar = sp.getInt("kerdesHatar", 50);
+            int hatar = sp.getInt("kerdesSzint", 1);               // v1.18: ❓ kérdés, ha a szint ennyi vagy alatta
             int kerdesMax = sp.getInt("kerdesMax", 30);
             int k = Math.max(0, sp.getInt("hasonlo", 8));
             allapot("A hasonló döntések keresője…");
@@ -1119,7 +1121,7 @@ public class TriageSzolgaltatas extends Service {
                         naploIr("⚠️", c.cim, "egy AI sem adott használható választ – a következő futás újrapróbálja");
                     } else {
                         naploIr(kerd ? "❓" : lepcsoKell ? "🪜" : "torolni".equals(koz.d) ? "🗑" : "📖", c.cim,
-                                koz.p + "% · " + koz.r + (kerd ? " · kérdés" : lepcsoKell ? " · 2. körre vár" : ""));
+                                "szint " + koz.s + (koz.egyhangu ? "" : " ⚖️") + " · " + koz.r + (kerd ? " · kérdés" : lepcsoKell ? " · 2. körre vár" : ""));
                     }
                 }
             } finally {

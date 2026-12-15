@@ -1129,7 +1129,8 @@ public class CikkPlugin extends Plugin {
     private static final String[] TRIAGE_STR = {"hrPath", "hbPath", "bmPath", "naploPath", "triageDir",
         "m_openai", "m_claude", "m_gemini", "pm_openai", "pm_claude", "pm_gemini", "arak", "szabalySzuro"};
     private static final Object[][] TRIAGE_INT = {{"adag", 100, 50000}, {"db", 1, 500000}, {"hasonlo", 0, 20},
-        {"kerdesHatar", 0, 100}, {"kerdesMax", 0, 1000}, {"megjMax", 1, 100000}, {"lepcsoHatar", 0, 100}};
+        {"kerdesHatar", 0, 100}, {"kerdesMax", 0, 1000}, {"megjMax", 1, 100000}, {"lepcsoHatar", 0, 100},
+        {"kerdesSzint", 1, 5}, {"lepcsoSzint", 1, 5}};
 
     /** v1.8: a 🧭 Triage beállításai (mind opcionális). */
     @PluginMethod

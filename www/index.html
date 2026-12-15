@@ -351,6 +351,18 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 #stat-tt:not(:empty)+#stat-gy{margin-left:10px}
 #gy-reszlet{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);overflow:hidden}
 #gy-reszlet:empty{display:none}
+.szp-lista{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);overflow:hidden}
+.szp-sor{padding:8px 10px;border-bottom:1px solid var(--border);font-size:13px;user-select:none;-webkit-user-select:none;cursor:pointer}
+.szp-sor:last-child{border-bottom:none}
+.szp-sor .szp-t{font-weight:600;color:var(--txt)}
+.szp-sor .szp-u{font-size:11.5px;color:var(--txt3);word-break:break-all;margin-top:2px}
+.szp-sor .szp-n{font-size:12px;color:var(--txt2);margin-top:4px;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.szp-sor .szp-n.nyit{display:block;-webkit-line-clamp:unset}
+.szp-sor .szp-tb{font-size:11.5px;color:var(--blue);margin-top:2px}
+.szp-sor .szp-sz{display:inline-block;min-width:18px;text-align:center;font-weight:700;border-radius:6px;background:var(--border2);margin-right:6px;font-size:11.5px}
+.szp-sor.ki{opacity:.45}
+.szp-sor.ki .szp-t{text-decoration:line-through}
+.szp-sor.ki .szp-t::before{content:"⚖️ "}
 .gy-row{display:grid;grid-template-columns:1fr auto;gap:0 8px;padding:6px 10px;border-bottom:1px solid var(--border);font-size:12.5px}
 .gy-row:last-child{border-bottom:none}
 .gy-row .gy-n{font-weight:600;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -568,9 +580,9 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
         <div class="check-row"><input type="radio" name="tf-sug" id="tf-sug-all" value="all" checked><label for="tf-sug-all">Mind</label></div>
         <div class="check-row"><input type="radio" name="tf-sug" id="tf-sug-del" value="torolni"><label for="tf-sug-del"><span class="sg del">🗑</span> törölni</label></div>
         <div class="check-row" style="border-bottom:none"><input type="radio" name="tf-sug" id="tf-sug-read" value="olvasni"><label for="tf-sug-read"><span class="sg read">📖</span> olvasni</label></div>
-        <div class="field-label" style="margin:12px 0 6px">Közös biztosság (%)</div>
-        <div class="stepper"><span class="sl">-tól</span><button data-step="tf-from" data-d="-1">−</button><input type="number" id="tf-from" class="txt-input" min="0" max="100" step="1" inputmode="numeric"><button data-step="tf-from" data-d="1">+</button><span class="pc">%</span></div>
-        <div class="stepper" style="margin-top:6px"><span class="sl">-ig</span><button data-step="tf-to" data-d="-1">−</button><input type="number" id="tf-to" class="txt-input" min="0" max="100" step="1" inputmode="numeric"><button data-step="tf-to" data-d="1">+</button><span class="pc">%</span></div>
+        <div class="field-label" style="margin:12px 0 6px">Közös szint (1 Nem dönthető el … 5 Egyértelmű)</div>
+        <div class="stepper"><span class="sl">-tól</span><button data-step="tf-from" data-d="-1">−</button><input type="number" id="tf-from" class="txt-input" min="1" max="5" step="1" inputmode="numeric"><button data-step="tf-from" data-d="1">+</button><span class="pc">szint</span></div>
+        <div class="stepper" style="margin-top:6px"><span class="sl">-ig</span><button data-step="tf-to" data-d="-1">−</button><input type="number" id="tf-to" class="txt-input" min="1" max="5" step="1" inputmode="numeric"><button data-step="tf-to" data-d="1">+</button><span class="pc">szint</span></div>
         <div class="check-row"><input type="checkbox" id="tf-unsure"><label for="tf-unsure" id="tf-unsure-lbl">⚠ Csak a bizonytalanok</label></div>
         <div class="check-row"><input type="checkbox" id="tf-kv"><label for="tf-kv">⚖️ Csak a különvéleményesek (az AI-k nem értenek egyet – egyesével átnézendők)</label></div>
         <div class="check-row" style="border-bottom:none"><input type="checkbox" id="tf-pctsort" checked><label for="tf-pctsort">↑ A legbizonytalanabb elöl (% szerint)</label></div>
@@ -934,29 +946,31 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
       <div class="set-page" data-page="ai">
         <div class="section">
           <h3>🤖 AI-javaslatok</h3>
-          <div class="field-label">Bizonytalan, ha a közös biztosság ennyi % alatt van</div>
-          <div style="display:flex;gap:8px;align-items:center">
-            <input type="number" id="ai-limit" class="txt-input" min="0" max="100" step="1" inputmode="numeric" style="flex:1;min-width:0">
-            <button class="big-btn2" id="ai-limit-apply" style="flex:1;margin:0">✔ Alkalmaz</button>
-          </div>
-          <div class="info">Alapértelmezés: 70%. A 🧠 Ellenőrzésben ezek külön szűrhetők, és a kártyán „⚠ bizonytalan” jelet kapnak. Közös %: ha mindhárom AI egyetért, a három szám átlaga; ha nem (⚖️ különvélemény), a két egyező AI átlaga – a harmadik a saját %-ával látszik a kártyán. A ⚖️ különvéleményesek kimaradnak az alábbi tömeges jóváhagyásból: a 🧠 szűrőben külön előhívhatók, egyesével átnézendők.</div>
+          <div class="field-label">⚠ Bizonytalan, ha a közös szint ennyi vagy alatta (alap: 2)</div>
+          <div class="stepper"><button data-step="ai-limit" data-d="-1">−</button><input type="number" id="ai-limit" class="txt-input" min="1" max="5" step="1" inputmode="numeric"><button data-step="ai-limit" data-d="1">+</button><button class="big-btn2 tt-ok" id="ai-limit-apply">✔ Alkalmaz</button></div>
+          <div class="info">Szintek: <b>5</b> Egyértelmű · <b>4</b> Nagyon valószínű · <b>3</b> Valószínű · <b>2</b> Bizonytalan · <b>1</b> Nem dönthető el. A régi, %-os cikkek sávonként kapnak szintet: 90–100 → 5, 80–89 → 4, 70–79 → 3, 55–69 → 2, alatta 1.</div>
+          <div class="info">A 🧠 Ellenőrzésben ezek külön szűrhetők, és a kártyán „⚠ bizonytalan” jelet kapnak. Közös szint: ha mindhárom AI egyetért, a szintjeik átlaga (kerekítve); ha nem (⚖️ különvélemény), a két egyező AI átlaga – a harmadik a saját szintjével látszik a kártyán. A ⚖️ különvéleményesek kimaradnak az alábbi tömeges jóváhagyásból: a 🧠 szűrőben külön előhívhatók, egyesével átnézendők.</div>
 
           <div class="bulk-box read">
             <h4>📖 Olvasásra javasoltak jóváhagyása (<span class="act-db">hr.db</span>)</h4>
-            <div class="stepper"><span class="sl">-tól</span><button data-step="bulk-read-from" data-d="-1">−</button><input type="number" id="bulk-read-from" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-read-from" data-d="1">+</button><span class="pc">%</span></div>
-            <div class="stepper"><span class="sl">-ig</span><button data-step="bulk-read-to" data-d="-1">−</button><input type="number" id="bulk-read-to" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-read-to" data-d="1">+</button><span class="pc">%</span></div>
-            <button class="big-btn2" id="bulk-read-view" disabled>👁 Szúrópróba: ezek megnézése</button>
+            <div class="check-row"><input type="checkbox" id="bulk-read-s5"><label for="bulk-read-s5">5 – Egyértelmű <b id="bulk-read-n5"></b></label></div>
+            <div class="check-row"><input type="checkbox" id="bulk-read-s4"><label for="bulk-read-s4">4 – Nagyon valószínű <b id="bulk-read-n4"></b></label></div>
+            <div class="check-row"><input type="checkbox" id="bulk-read-s3"><label for="bulk-read-s3">3 – Valószínű <b id="bulk-read-n3"></b></label></div>
+            <div class="check-row" style="border-bottom:none"><input type="checkbox" id="bulk-read-s2"><label for="bulk-read-s2">2 – Bizonytalan <b id="bulk-read-n2"></b></label></div>
+            <button class="big-btn2" id="bulk-read-view" disabled>👁 Szúrópróba: a címek listája</button>
             <button class="big-btn blue2" id="bulk-read-run" disabled>📖 Jóváhagyom (olvasni)</button>
           </div>
 
           <div class="bulk-box del">
             <h4>🗑 Törlésre javasoltak jóváhagyása (<span class="act-db">hr.db</span>)</h4>
-            <div class="stepper"><span class="sl">-tól</span><button data-step="bulk-del-from" data-d="-1">−</button><input type="number" id="bulk-del-from" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-del-from" data-d="1">+</button><span class="pc">%</span></div>
-            <div class="stepper"><span class="sl">-ig</span><button data-step="bulk-del-to" data-d="-1">−</button><input type="number" id="bulk-del-to" class="txt-input" value="100" min="0" max="100" step="1" inputmode="numeric"><button data-step="bulk-del-to" data-d="1">+</button><span class="pc">%</span></div>
-            <button class="big-btn2" id="bulk-del-view" disabled>👁 Szúrópróba: ezek megnézése</button>
+            <div class="check-row"><input type="checkbox" id="bulk-del-s5"><label for="bulk-del-s5">5 – Egyértelmű <b id="bulk-del-n5"></b></label></div>
+            <div class="check-row"><input type="checkbox" id="bulk-del-s4"><label for="bulk-del-s4">4 – Nagyon valószínű <b id="bulk-del-n4"></b></label></div>
+            <div class="check-row"><input type="checkbox" id="bulk-del-s3"><label for="bulk-del-s3">3 – Valószínű <b id="bulk-del-n3"></b></label></div>
+            <div class="check-row" style="border-bottom:none"><input type="checkbox" id="bulk-del-s2"><label for="bulk-del-s2">2 – Bizonytalan <b id="bulk-del-n2"></b></label></div>
+            <button class="big-btn2" id="bulk-del-view" disabled>👁 Szúrópróba: a címek listája</button>
             <button class="big-btn danger" id="bulk-del-run" disabled>🗑 Jóváhagyom és törlöm</button>
           </div>
-          <div class="info">Csak a még eldöntetlen, nem védett cikkekre vonatkozik. A jóváhagyott cikkek „AI döntötte, te jóváhagytad” jelet kapnak – a Triage ezeket kisebb súllyal veszi figyelembe, mint a saját döntéseidet. A 🗑 jóváhagyás után a cikkek azonnal véglegesen törlődnek (előtte biztonsági mentés; a karcsú soruk a naplóba kerül). 100–100 = csak a 100%-osak.</div>
+          <div class="info">Csak a még eldöntetlen, nem védett cikkekre vonatkozik. A jóváhagyott cikkek „AI döntötte, te jóváhagytad” jelet kapnak – a Triage ezeket kisebb súllyal veszi figyelembe, mint a saját döntéseidet. A 🗑 jóváhagyás után a cikkek azonnal véglegesen törlődnek (előtte biztonsági mentés; a karcsú soruk a naplóba kerül). Az 1-es szint (nem dönthető el) és a ⚖️ különvéleményesek sosem kerülnek ide. A 👁 szúrópróbában koppintással kiveheted a gyanúsakat: ⚖️ jelet kapnak, és kimaradnak.</div>
         </div>
       </div>
       <div class="set-page" data-page="del">
@@ -1025,8 +1039,8 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <button class="big-btn danger" id="tg-stop" style="display:none">⏹ Leállítás</button>
           <div class="check-row"><input type="checkbox" id="tg-lepcsos"><label for="tg-lepcsos">🪜 Lépcsős mód: előbb csak a Claude dönt, a bizonytalanokat a 2. körben a másik kettő is megnézi</label></div>
           <div id="tg-lepcso-be">
-            <div class="field-label">🪜 Bizonytalan, ha a Claude bizonyossága ez alatt van (vagy kérdezett) (alap: 80)</div>
-            <div class="stepper"><button data-tg="lepcsoHatar:-5">−</button><input type="number" id="tg-lhatar" class="txt-input" min="0" max="100" step="5" inputmode="numeric"><button data-tg="lepcsoHatar:5">+</button><button class="big-btn2 tt-ok" data-tg-ok="lepcsoHatar">✔ Alkalmaz</button></div>
+            <div class="field-label">🪜 2. körre megy, ha a Claude szintje ennyi vagy alatta (vagy kérdezett) (alap: 3)</div>
+            <div class="stepper"><button data-tg="lepcsoSzint:-1">−</button><input type="number" id="tg-lhatar" class="txt-input" min="1" max="5" step="1" inputmode="numeric"><button data-tg="lepcsoSzint:1">+</button><button class="big-btn2 tt-ok" data-tg-ok="lepcsoSzint">✔ Alkalmaz</button></div>
             <button class="big-btn2" id="tg-masodik">🪜 2. kör: a bizonytalanok → GPT + Gemini</button>
           </div>
           <div class="box" id="tg-koltseg" style="font-size:12px">–</div>
@@ -1071,8 +1085,8 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <div class="stepper"><button data-tg="db:-500">−</button><input type="number" id="tg-db" class="txt-input" min="1" max="500000" step="500" inputmode="numeric"><button data-tg="db:500">+</button><button class="big-btn2 tt-ok" data-tg-ok="db">✔ Alkalmaz</button></div>
           <div class="field-label">Hasonló korábbi döntés cikkenként (alap: 8)</div>
           <div class="stepper"><button data-tg="hasonlo:-1">−</button><input type="number" id="tg-hasonlo" class="txt-input" min="0" max="20" step="1" inputmode="numeric"><button data-tg="hasonlo:1">+</button><button class="big-btn2 tt-ok" data-tg-ok="hasonlo">✔ Alkalmaz</button></div>
-          <div class="field-label">❓ Kérdés, ha a közös % ez alatt van (vagy nem egyhangú) (alap: 50)</div>
-          <div class="stepper"><button data-tg="kerdesHatar:-5">−</button><input type="number" id="tg-khatar" class="txt-input" min="0" max="100" step="5" inputmode="numeric"><button data-tg="kerdesHatar:5">+</button><button class="big-btn2 tt-ok" data-tg-ok="kerdesHatar">✔ Alkalmaz</button></div>
+          <div class="field-label">❓ Kérdés, ha a közös szint ennyi vagy alatta (vagy ⚖️ különvélemény) (alap: 1)</div>
+          <div class="stepper"><button data-tg="kerdesSzint:-1">−</button><input type="number" id="tg-khatar" class="txt-input" min="1" max="5" step="1" inputmode="numeric"><button data-tg="kerdesSzint:1">+</button><button class="big-btn2 tt-ok" data-tg-ok="kerdesSzint">✔ Alkalmaz</button></div>
           <div class="field-label">❓ Legfeljebb ennyi kérdés futásonként (alap: 30)</div>
           <div class="stepper"><button data-tg="kerdesMax:-10">−</button><input type="number" id="tg-kmax" class="txt-input" min="0" max="1000" step="10" inputmode="numeric"><button data-tg="kerdesMax:10">+</button><button class="big-btn2 tt-ok" data-tg-ok="kerdesMax">✔ Alkalmaz</button></div>
         </div>
@@ -1293,6 +1307,18 @@ window.addEventListener('error', function (e) {
   d.style.display = 'block';
 });
 </script>
+<!-- v1.18: 👁 szúrópróba – a jóváhagyandó cikkek listája (cím, webcím, tartalom); koppintás: kivesz (⚖️), hosszú nyomás: megnyit -->
+<div class="modal-overlay" id="szp-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2 id="szp-cim">👁 Szúrópróba</h2><button class="modal-close" data-close="szp-overlay">✕</button></div>
+    <div class="modal-body">
+      <div class="info" id="szp-fej">…</div>
+      <div id="szp-lista" class="szp-lista"></div>
+      <button class="big-btn2" id="szp-tobb" style="display:none">⬇ Még 200</button>
+      <button class="big-btn" id="szp-run" disabled>…</button>
+    </div>
+  </div>
+</div>
 <script src="app.js"></script>
 </body>
 </html>

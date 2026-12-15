@@ -1,4 +1,4 @@
-# Cikkek – v1.17
+# Cikkek – v1.18
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -341,6 +341,12 @@ v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, ker
 
 ## Verziók
 
+- **v1.18** – **5 szint** a % helyett: 5 Egyértelmű · 4 Nagyon valószínű · 3 Valószínű · 2 Bizonytalan · 1 Nem dönthető el.
+  Az AI-k szintet adnak (`"szint"`, az ai_detail-ben `"s"`); a közös szint az egyetértők szintjeinek átlaga (kerekítve,
+  különvéleménynél a többségé); az ai_score a szint %-értéke (95 / 85 / 75 / 60 / 50), a régi %-os cikkek sávonként kapnak
+  szintet (90 / 80 / 70 / 55). 🤖 AI fül: szint-kapcsolók darabszámmal; **👁 szúrópróba-lista**: cím, rövidített webcím,
+  tartalom (3 sor, ▾ több), 200-anként; koppintás: kivesz (⚖️ `"kv":1`, kimarad), hosszú nyomás: megnyit; jóváhagyás a
+  listából. Határok szintben: ⚠ bizonytalan ≤ 2, ❓ kérdés ≤ 1 (`kerdesSzint`), 🪜 2. kör ≤ 3 (`lepcsoSzint`); 🧠 szűrő: szint -tól -ig.
 - **v1.17.1** – a közös %: ha minden AI egyetért, a számaik **sima átlaga**; ha nem (**⚖️ különvélemény**), a két egyező
   AI átlaga – a harmadik a saját %-ával látszik a kártyán (a régi „× egyetértők / 3” megszűnt; a meglévő számok maradnak).
   A ⚖️ különvéleményesek: jel a kártyán, szám a statisztika-sorban, külön 🧠 szűrő – és kimaradnak az 🤖 AI fül tömeges

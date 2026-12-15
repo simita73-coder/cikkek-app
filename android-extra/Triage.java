@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
  *
  *  • 📊 Profil: a saját döntéseidből (hr, hb, bm, napló) – adagonként részprofil, majd összefésülés; AI-nként egy.
  *  • 🤖 Javaslat: a három AI egyszerre kapja a cikket a profillal, a saját szabályaiddal és a leghasonlóbb korábbi
- *    döntéseiddel; közös %: a többség átlaga × (egyetértők / 3). Ha bizonytalan, 2–3 mondatos kérdést is ír.
+ *    döntéseiddel; 5 szint (v1.18), közös: a (többség) szintjeinek átlaga. Ha bizonytalan, 2–3 mondatos kérdést is ír.
  *  • 🧩 Saját szabályok (Cikkek/Triage/szabalyaim.txt): a legerősebbek – a profilnál és a hasonló döntéseknél is.
  *  • 🗒 Megjegyzés a napló törölt cikkeihez (a tartalomból egy mondat: miért nem kellett).
  *
@@ -612,12 +612,19 @@ public final class Triage {
             + "és a hasonló cikkekről hozott korábbi döntései alapján javasolj: OLVASNI vagy TÖRÖLNI.\n"
             + "Erősorrend: 1. a saját szabályai, 2. a hasonló cikkeknél hozott korábbi döntései (ha indoklással kivételt tett, azt kövesd),\n"
             + "3. a profil.\n"
-            + "A \"confidence\" (0–100) azt mutassa, mennyire vagy biztos – bizonytalan esetben legyen alacsony.\n"
-            + "Ha a confidence {hatar} alatt van, a \"kerdes\" mezőben 2–3 mondatban kérdezd meg a felhasználót: mit nem értesz,\n"
+            + "A \"szint\" (1–5) azt mutassa, mennyire biztos a döntésed:\n"
+            + "  5 – Egyértelmű: egy saját szabálya vagy korábbi döntése pontosan erre az esetre szól, és semmi nem utal kivételre.\n"
+            + "  4 – Nagyon valószínű: erős jelek szólnak mellette, csak apró kétség marad.\n"
+            + "  3 – Valószínű: inkább így döntene, de van ellenérv.\n"
+            + "  2 – Bizonytalan: mindkét irány elképzelhető.\n"
+            + "  1 – Nem dönthető el: a rendelkezésre álló adatokból nem derül ki.\n"
+            + "Ha a cím (vagy az összefoglaló) egyértelműen egy szabály esetére illik, bátran adj 5-öt – ne csak azért adj kevesebbet,\n"
+            + "mert nem láttad a teljes cikket.\n"
+            + "Ha a szint {hatar} vagy alacsonyabb, a \"kerdes\" mezőben 2–3 mondatban kérdezd meg a felhasználót: mit nem értesz,\n"
             + "mi hiányzik a szabályaiból vagy a profiljából ahhoz, hogy az ilyen cikkekről biztosan dönthess. Különben a \"kerdes\" üres.\n"
             + "{szabalyok}\nPROFIL:\n{profil}\n\n"
             + "Válaszolj KIZÁRÓLAG JSON formátumban, semmi mást ne írj:\n"
-            + "{\"decision\": \"olvasni/torolni\", \"confidence\": 85, \"reason\": \"1-2 mondatos, konkrét indoklás magyarul\", \"kerdes\": \"\"}";
+            + "{\"decision\": \"olvasni/torolni\", \"szint\": 4, \"reason\": \"1-2 mondatos, konkrét indoklás magyarul\", \"kerdes\": \"\"}";
 
     static final String BESOROL_USER = "Sorold be ezt a cikket ({mibol}):\n\n"
             + "Forrás: {domain}\nDátum: {datum}\nCím: {cim}\nKategória: {kategoria}\nCímkék: {cimkek}\n\n"
@@ -653,7 +660,7 @@ public final class Triage {
         }
         boolean van = c.osszefoglalo != null && !c.osszefoglalo.trim().isEmpty();
         return BESOROL_USER.replace("{mibol}", van ? "a cikk valódi szövegéből készült összefoglaló alapján"
-                        : "csak a cím alapján – ha bizonytalan vagy, legyen alacsony a confidence")
+                        : "csak a cím alapján – ha a cím nem elég a döntéshez, legyen alacsony a szint")
                 .replace("{domain}", c.domain).replace("{datum}", vag(c.datum, 10)).replace("{cim}", c.cim)
                 .replace("{kategoria}", c.kategoria.isEmpty() ? "–" : c.kategoria).replace("{cimkek}", c.cimkek.isEmpty() ? "–" : c.cimkek)
                 .replace("{osszefoglalo}", van ? vag(c.osszefoglalo, 3000) : "(nincs)")
@@ -661,10 +668,29 @@ public final class Triage {
                 .replace("{hasonlo}", hasonlo == null || hasonlo.isEmpty() ? "(nincs hasonló korábbi döntés)" : hasonlo);
     }
 
+    /** v1.18: a szintek %-értéke (ezt tárolja az ai_score) és a %-sávok alsó határa (a régi, %-os cikkekhez). */
+    public static final int[] SZINT_P = {0, 50, 60, 75, 85, 95};
+    public static final int[] SZINT_MIN = {0, 0, 55, 70, 80, 90};
+
+    /** A %-ból a szint: 90–100 → 5, 80–89 → 4, 70–79 → 3, 55–69 → 2, alatta 1. */
+    public static int szintBol(int p) {
+        for (int s = 5; s > 1; s--) {
+            if (p >= SZINT_MIN[s]) {
+                return s;
+            }
+        }
+        return 1;
+    }
+
+    static int szintje(Velemeny v) {
+        return v.s >= 1 ? v.s : szintBol(v.p);
+    }
+
     /** Egy AI véleménye. */
     public static final class Velemeny {
         public String d = "";                // olvasni | torolni | "" (hiba)
-        public int p;
+        public int p;                        // % (v1.18-tól a szintből: 5 → 95, 4 → 85, 3 → 75, 2 → 60, 1 → 50)
+        public int s;                        // v1.18: szint 1–5 (0: régi, %-os vélemény – a szint a %-ból jön)
         public String r = "";
         public String q = "";                // kérdés (ha bizonytalan)
         public boolean hiba;
@@ -687,6 +713,14 @@ public final class Triage {
         try {
             Map<String, Object> m = Tartalom.aiJson(valasz);
             v.d = normDontes(m.get("decision"));
+            long sz = Tartalom.Json.szam(m.get("szint"));
+            if (sz == 0 && m.get("szint") instanceof String) {
+                try {
+                    sz = Math.round(Double.parseDouble(((String) m.get("szint")).trim()));
+                } catch (NumberFormatException ignored) {
+                    sz = 0;
+                }
+            }
             long p = Tartalom.Json.szam(m.get("confidence"));
             if (p == 0 && m.get("confidence") instanceof String) {
                 try {
@@ -696,6 +730,12 @@ public final class Triage {
                 }
             }
             v.p = (int) Math.max(0, Math.min(100, p));
+            if (sz >= 1) {
+                v.s = (int) Math.min(5, sz);
+                v.p = SZINT_P[v.s];
+            } else {
+                v.s = szintBol(v.p);
+            }
             v.r = vag(Tartalom.egysor(Tartalom.szoveg(m.get("reason"))), 500);
             v.q = vag(Tartalom.egysor(Tartalom.szoveg(m.get("kerdes"))), 600);
             if (v.d.isEmpty()) {
@@ -716,6 +756,7 @@ public final class Triage {
     public static final class Kozos {
         public String d;                     // null: senki nem válaszolt
         public int p;
+        public int s;                        // v1.18: a közös szint (1–5); p = SZINT_P[s]
         public String r = "";
         public boolean egyhangu;
     }
@@ -730,14 +771,15 @@ public final class Triage {
         int torMax = -1;
         for (Map.Entry<String, Velemeny> e : per.entrySet()) {
             Velemeny v = e.getValue();
+            int sz = szintje(v);
             if ("olvasni".equals(v.d)) {
-                olv.add(v.p);
+                olv.add(sz);
                 if (v.p > olvMax) {
                     olvMax = v.p;
                     olvTop = e.getKey();
                 }
             } else if ("torolni".equals(v.d)) {
-                tor.add(v.p);
+                tor.add(sz);
                 if (v.p > torMax) {
                     torMax = v.p;
                     torTop = e.getKey();
@@ -751,7 +793,8 @@ public final class Triage {
         double at = tor.isEmpty() ? -1 : tor.stream().mapToInt(Integer::intValue).average().orElse(0);
         boolean olvNyer = olv.size() != tor.size() ? olv.size() > tor.size() : ao >= at;
         k.d = olvNyer ? "olvasni" : "torolni";
-        k.p = (int) Math.max(0, Math.min(100, Math.round(olvNyer ? ao : at)));
+        k.s = (int) Math.max(1, Math.min(5, Math.round(olvNyer ? ao : at)));
+        k.p = SZINT_P[k.s];
         k.r = per.get(olvNyer ? olvTop : torTop).r;
         k.egyhangu = olv.isEmpty() || tor.isEmpty();
         return k;
@@ -779,6 +822,9 @@ public final class Triage {
             Map<String, Object> x = new LinkedHashMap<>();
             x.put("d", v.d);
             x.put("p", (long) v.p);
+            if (v.s >= 1) {
+                x.put("s", (long) v.s);
+            }
             x.put("r", v.r);
             if (!v.q.isEmpty()) {
                 x.put("q", v.q);
@@ -823,6 +869,8 @@ public final class Triage {
             Velemeny v = new Velemeny();
             v.d = normDontes(m.get("d"));
             v.p = (int) Math.max(0, Math.min(100, Tartalom.Json.szam(m.get("p"))));
+            long sz = Tartalom.Json.szam(m.get("s"));
+            v.s = sz >= 1 && sz <= 5 ? (int) sz : szintBol(v.p);
             v.r = Tartalom.szoveg(m.get("r"));
             v.q = Tartalom.szoveg(m.get("q"));
             if (!v.d.isEmpty() && !v.r.startsWith("Hiba:")) {
@@ -833,11 +881,11 @@ public final class Triage {
     }
 
     /** v1.17 🪜: bizonytalan-e az első kör (egy AI) véleménye: a % a határ alatt van, vagy az AI kérdezett. */
-    public static boolean lepcsoBizonytalan(Kozos k, Map<String, Velemeny> per, int hatar) {
+    public static boolean lepcsoBizonytalan(Kozos k, Map<String, Velemeny> per, int szintHatar) {
         if (k.d == null) {
             return false;
         }
-        if (k.p < hatar) {
+        if (k.s <= szintHatar) {
             return true;
         }
         for (Velemeny v : per.values()) {
@@ -848,12 +896,12 @@ public final class Triage {
         return false;
     }
 
-    /** Kell-e kérdés: bizonytalan (a közös % a határ alatt, vagy nem egyhangú) és valamelyik AI kérdezett. */
-    public static boolean kerdesKell(Kozos k, Map<String, Velemeny> per, int hatar) {
+    /** Kell-e kérdés: bizonytalan (a közös szint legfeljebb a határ, vagy ⚖️ különvélemény) és valamelyik AI kérdezett. */
+    public static boolean kerdesKell(Kozos k, Map<String, Velemeny> per, int szintHatar) {
         if (k.d == null) {
             return false;
         }
-        boolean bizonytalan = k.p < hatar || !k.egyhangu;
+        boolean bizonytalan = k.s <= szintHatar || !k.egyhangu;
         if (!bizonytalan) {
             return false;
         }

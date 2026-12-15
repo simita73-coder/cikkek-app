@@ -57,11 +57,12 @@ const miss = { f: new Set(), and: false, inv: false, koteg: false, fresh: false 
 const missActive = () => miss.f.size > 0 || miss.koteg || miss.fresh;
 const MISS_KEYS = ['tags', 'note', 'title', 'date', 'rovat'];
 // 🧠 Ellenőrzés: kinek a döntése (ai = AI-javaslatos, még eldöntetlen | mine = már eldöntött), javaslat, %-tartomány…
-const tflt = { who: 'ai', sug: 'all', from: 0, to: 100, unsure: false, kv: 'all', dec: new Set(), aiRel: 'all', noReason: false, pctSort: true };
-const triFiltActive = () => tflt.who !== 'ai' || tflt.sug !== 'all' || tflt.from > 0 || tflt.to < 100 || tflt.unsure || tflt.kv !== 'all' || tflt.dec.size > 0 || tflt.aiRel !== 'all' || tflt.noReason;
+const tflt = { who: 'ai', sug: 'all', from: 1, to: 5, unsure: false, kv: 'all', dec: new Set(), aiRel: 'all', noReason: false, pctSort: true };
+const triFiltActive = () => tflt.who !== 'ai' || tflt.sug !== 'all' || tflt.from > 1 || tflt.to < 5 || tflt.unsure || tflt.kv !== 'all' || tflt.dec.size > 0 || tflt.aiRel !== 'all' || tflt.noReason;
 // v1.17.1: ⚖️ különvélemény – az AI-k nem értenek egyet (van „olvasni” és „törölni” vélemény is; a laptopos, szóközös JSON-t is felismeri)
-const KV_SQL = "((COALESCE(ai_detail, '') LIKE '%\"d\":\"olvasni\"%' OR COALESCE(ai_detail, '') LIKE '%\"d\": \"olvasni\"%')"
-  + " AND (COALESCE(ai_detail, '') LIKE '%\"d\":\"torolni\"%' OR COALESCE(ai_detail, '') LIKE '%\"d\": \"torolni\"%'))";
+const KV_SQL = "(((COALESCE(ai_detail, '') LIKE '%\"d\":\"olvasni\"%' OR COALESCE(ai_detail, '') LIKE '%\"d\": \"olvasni\"%')"
+  + " AND (COALESCE(ai_detail, '') LIKE '%\"d\":\"torolni\"%' OR COALESCE(ai_detail, '') LIKE '%\"d\": \"torolni\"%'))"
+  + " OR COALESCE(ai_detail, '') LIKE '%\"kv\":1%')";              // v1.18: a 👁 szúrópróbában kivett cikk is ⚖️
 let sortMode = 'random';
 let lastAction = null, searchTimer = null, statsTimer = null;
 let renderTok = 0, statsTok = 0, listTok = 0, busy = false;
@@ -80,8 +81,15 @@ const cereDir = () => rootDir() + '/Csere';
 const mentesDir = () => rootDir() + '/Mentes';
 
 // AI bizonytalansági határ (%): ez alatt „bizonytalan” a közös javaslat
-const parsePct = v => { const t = String(v ?? '').trim(); if (t === '') return null; const n = Number(t.replace(',', '.')); return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : null; };
-let aiLimit = parsePct(lsGet('ck_ai_limit', '')) ?? 70;
+// v1.18: 5 szint – az ai_score a szint %-értéke (5 → 95 … 1 → 50); a régi, %-os cikkek sávonként kapnak szintet
+const SZINT_MIN = [0, 0, 55, 70, 80, 90], SZINT_MAX = [0, 54, 69, 79, 89, 100];
+const SZINT_NEV = ['', 'Nem dönthető el', 'Bizonytalan', 'Valószínű', 'Nagyon valószínű', 'Egyértelmű'];
+const szintBol = p => { const n = Number(p); for (let s = 5; s > 1; s--) if (n >= SZINT_MIN[s]) return s; return 1; };
+const szintSql = l => (l.length ? '(' + l.map(s => `(ai_score >= ${SZINT_MIN[s]} AND ai_score <= ${SZINT_MAX[s]})`).join(' OR ') + ')' : '0');
+const parseSzint = v => { const n = Number(String(v ?? '').trim().replace(',', '.')); return Number.isFinite(n) && Math.round(n) >= 1 && Math.round(n) <= 5 ? Math.round(n) : null; };
+let aiSzint = parseSzint(lsGet('ck_ai_szint', '')) ?? 2;            // ⚠ bizonytalan: a közös szint ennyi vagy alatta
+const limitOf = sz => (sz >= 5 ? 101 : SZINT_MIN[sz + 1]);
+let aiLimit = limitOf(aiSzint);                                       // az ennek megfelelő % (ez alatt bizonytalan)
 
 // ── segédek ─────────────────────────────────────────────────────────────────────
 function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -432,8 +440,6 @@ function needNaplo() {
 // ── beállítások ────────────────────────────────────────────────────────────────
 const DEL_COND = "decision = 'torolni' AND COALESCE(protected, 0) <> 1";
 const PROT_DEL_COND = "decision = 'torolni' AND protected = 1";
-// v1.17.1: a ⚖️ különvéleményesek kimaradnak – azokat egyesével nézed át
-const AI_BULK_COND = "COALESCE(decision, '') = '' AND COALESCE(protected, 0) <> 1 AND ai_decision = ? AND ai_score >= CAST(? AS INTEGER) AND ai_score <= CAST(? AS INTEGER) AND NOT " + KV_SQL;
 
 async function refreshFixCount() {
   const btn = $('fix-prot-btn');
@@ -482,76 +488,166 @@ $('del-all-btn').onclick = async () => {
   } catch (e) { toast('❌ ' + errText(e), 4000); }
 };
 
-// ── 🤖 AI-javaslatok jóváhagyása %-tól %-ig ────────────────────────────────────
+// ── 🤖 AI-javaslatok jóváhagyása szintenként (v1.18) ─────────────────────────────
 // 🗑: a jóváhagyott cikkek azonnal véglegesen törlődnek · 📖: olvasni jelet kapnak. Mindkettő „AI döntötte, jóváhagytad”.
+// A ⚖️ különvéleményesek (a 👁 szúrópróbában kivettek is) és az 1-es szint sosem kerülnek bele.
 function stepper(id, delta) {
   const el = $(id);
-  const v = clamp((parsePct(el.value) ?? 0) + delta, 0, 100);
+  const lo = Number(el.min || 0), hi = Number(el.max || 100);
+  const v = clamp((Math.round(Number(String(el.value).replace(',', '.'))) || 0) + delta, lo, hi);
   el.value = v; el.dispatchEvent(new Event('input'));
 }
 document.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => stepper(b.dataset.step, Number(b.dataset.d))));
-const bulkRange = kind => {
-  let a = parsePct($(`bulk-${kind}-from`).value), b = parsePct($(`bulk-${kind}-to`).value);
-  if (a == null || b == null) return null;
-  if (a > b) [a, b] = [b, a];
-  return [a, b];
-};
+const BULK_SZINTEK = [5, 4, 3, 2];
+const BULK_ALAP = "COALESCE(decision, '') = '' AND COALESCE(protected, 0) <> 1 AND ai_decision = ?";
+const aiBulkCond = szintek => `${BULK_ALAP} AND ${szintSql(szintek)} AND NOT ${KV_SQL}`;
+const bulkSzintek = kind => BULK_SZINTEK.filter(sz => $(`bulk-${kind}-s${sz}`).checked);
 const bulkDec = kind => (kind === 'del' ? 'torolni' : 'olvasni');
-let bulkTok = 0;
+const bulkFelirat = kind => (kind === 'del' ? '🗑 Jóváhagyom és törlöm' : '📖 Jóváhagyom (olvasni)');
+const bulkSzam = {};
 async function refreshBulk(kind) {
-  const tok = ++bulkTok;
-  const btn = $(`bulk-${kind}-run`), r = bulkRange(kind);
-  lsSet(`ck_bulk_${kind}`, JSON.stringify([$(`bulk-${kind}-from`).value, $(`bulk-${kind}-to`).value]));
-  if (!r || !DBS[act].open) { btn.disabled = true; btn.textContent = kind === 'del' ? '🗑 Jóváhagyom és törlöm' : '📖 Jóváhagyom (olvasni)'; return; }
+  const btn = $(`bulk-${kind}-run`), l = bulkSzintek(kind);
+  lsSet(`ck_bulk_szint_${kind}`, JSON.stringify(l));
+  if (!DBS[act].open) { btn.disabled = true; btn.textContent = bulkFelirat(kind); return; }
   try {
-    const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${AI_BULK_COND}`, [bulkDec(kind), r[0], r[1]]);
-    if (tok !== bulkTok && kind === 'del') { /* egy későbbi kérés frissít */ }
+    const sel = BULK_SZINTEK.map(sz => `SUM(CASE WHEN ${szintSql([sz])} THEN 1 ELSE 0 END)`).join(', ');
+    const r = (await q(act, `SELECT ${sel} FROM bookmarks WHERE ${BULK_ALAP} AND NOT ${KV_SQL}`, [bulkDec(kind)]))[0] || [];
+    let n = 0;
+    BULK_SZINTEK.forEach((sz, i) => { const x = Number(r[i]) || 0; $(`bulk-${kind}-n${sz}`).textContent = `(${fmt(x)})`; if (l.includes(sz)) n += x; });
+    bulkSzam[kind] = n;
     btn.disabled = !n;
-    btn.textContent = (kind === 'del' ? '🗑 Jóváhagyom és törlöm' : '📖 Jóváhagyom (olvasni)') + ` (${fmt(n)} cikk)`;
+    btn.textContent = bulkFelirat(kind) + ` (${fmt(n)} cikk)`;
     $(`bulk-${kind}-view`).disabled = !n;
   } catch (e) { btn.disabled = true; btn.textContent = '❌ ' + errText(e); }
 }
-for (const kind of ['del', 'read']) {
-  try { const s = JSON.parse(lsGet(`ck_bulk_${kind}`, 'null')); if (Array.isArray(s)) { $(`bulk-${kind}-from`).value = s[0]; $(`bulk-${kind}-to`).value = s[1]; } } catch { /* alapérték */ }
-  $(`bulk-${kind}-from`).addEventListener('input', () => refreshBulk(kind));
-  $(`bulk-${kind}-to`).addEventListener('input', () => refreshBulk(kind));
-  $(`bulk-${kind}-view`).onclick = async () => {
-    const r = bulkRange(kind); if (!r) return;
-    Object.assign(tflt, { who: 'ai', sug: bulkDec(kind), from: r[0], to: r[1], unsure: false, kv: 'nelkul', dec: new Set(), aiRel: 'all', noReason: false, pctSort: true });
-    closeModal('settings-modal-overlay');
-    await setMode('ai');
-    toast(`👁 Szúrópróba: ${kind === 'del' ? '🗑' : '📖'} ${r[0]}–${r[1]}% – ${fmt(allIds.length)} cikk`, 3000);
-  };
-  $(`bulk-${kind}-run`).onclick = async () => {
-    const r = bulkRange(kind); if (!r || !DBS[act].open) return;
-    try {
-      const params = [bulkDec(kind), r[0], r[1]];
-      const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${AI_BULK_COND}`, params);
-      if (!n) { toast('Nincs ilyen cikk'); return; }
-      if (kind === 'del' && !needNaplo()) return;
-      const what = kind === 'del' ? `VÉGLEGESEN TÖRLÖD azt a ${fmt(n)} cikket, amelyet az AI ${r[0]}–${r[1]}% biztossággal törölni javasol`
-        : `📖 olvasni jelet kap az a ${fmt(n)} cikk, amelyet az AI ${r[0]}–${r[1]}% biztossággal olvasásra javasol`;
-      if (!confirm(`${what}?\n\nCsak a még eldöntetlen, nem védett cikkek. A döntés „AI döntötte, jóváhagytad” jelölést kap.${kind === 'del' ? '\nNem vonható vissza.' : ''}`)) return;
-      if (kind === 'del') { try { await backupDb(act, true); } catch (e) { if (!confirm(`A biztonsági mentés nem sikerült (${errText(e)}).\nFolytatod mentés nélkül?`)) return; } }
-      const now = tsNow(), mark = 'ai_ok:' + Date.now();
-      await inTx(act, async () => {
-        if (act === 'hr') await run(act, `INSERT OR IGNORE INTO valtozott (uid) SELECT uid FROM bookmarks WHERE ${AI_BULK_COND}`, params);
-        await run(act, `UPDATE bookmarks SET decision = ?, decided_by = 'ai_ok', decided_at = ?, updated_at = ? WHERE ${AI_BULK_COND}`, [bulkDec(kind), now, mark, ...params]);
-      });
-      let k = n;
-      if (kind === 'del') k = await removeRows(act, "decided_by = 'ai_ok' AND updated_at = ?", [mark]);
-      await run(act, 'UPDATE bookmarks SET updated_at = ? WHERE updated_at = ?', [now, mark]);
-      lastAction = null;
-      toast(kind === 'del' ? `🗑 Jóváhagyva és törölve: ${fmt(k)} cikk` : `📖 Jóváhagyva: ${fmt(k)} cikk olvasásra`, 3500);
-      await loadRecords(); scheduleStats(0); refreshSettingsCounts();
-    } catch (e) { toast('❌ ' + errText(e), 5000); }
-  };
+async function runBulk(kind) {
+  const l = bulkSzintek(kind); if (!l.length || !DBS[act].open) return false;
+  try {
+    const cond = aiBulkCond(l), params = [bulkDec(kind)];
+    const n = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${cond}`, params);
+    if (!n) { toast('Nincs ilyen cikk'); return false; }
+    if (kind === 'del' && !needNaplo()) return false;
+    const szt = l.join(', ');
+    const what = kind === 'del' ? `VÉGLEGESEN TÖRLÖD azt a ${fmt(n)} cikket, amelyet az AI törölni javasol (szint: ${szt})`
+      : `📖 olvasni jelet kap az a ${fmt(n)} cikk, amelyet az AI olvasásra javasol (szint: ${szt})`;
+    if (!confirm(`${what}?\n\nCsak a még eldöntetlen, nem védett cikkek; a ⚖️ különvéleményesek kimaradnak. A döntés „AI döntötte, jóváhagytad” jelölést kap.${kind === 'del' ? '\nNem vonható vissza.' : ''}`)) return false;
+    if (kind === 'del') { try { await backupDb(act, true); } catch (e) { if (!confirm(`A biztonsági mentés nem sikerült (${errText(e)}).\nFolytatod mentés nélkül?`)) return false; } }
+    const now = tsNow(), mark = 'ai_ok:' + Date.now();
+    await inTx(act, async () => {
+      if (act === 'hr') await run(act, `INSERT OR IGNORE INTO valtozott (uid) SELECT uid FROM bookmarks WHERE ${cond}`, params);
+      await run(act, `UPDATE bookmarks SET decision = ?, decided_by = 'ai_ok', decided_at = ?, updated_at = ? WHERE ${cond}`, [bulkDec(kind), now, mark, ...params]);
+    });
+    let k = n;
+    if (kind === 'del') k = await removeRows(act, "decided_by = 'ai_ok' AND updated_at = ?", [mark]);
+    await run(act, 'UPDATE bookmarks SET updated_at = ? WHERE updated_at = ?', [now, mark]);
+    lastAction = null;
+    toast(kind === 'del' ? `🗑 Jóváhagyva és törölve: ${fmt(k)} cikk` : `📖 Jóváhagyva: ${fmt(k)} cikk olvasásra`, 3500);
+    await loadRecords(); scheduleStats(0); refreshSettingsCounts();
+    return true;
+  } catch (e) { toast('❌ ' + errText(e), 5000); return false; }
 }
+for (const kind of ['del', 'read']) {
+  let ment = [];
+  try { const x = JSON.parse(lsGet(`ck_bulk_szint_${kind}`, '[]')); if (Array.isArray(x)) ment = x.map(Number); } catch { /* nincs */ }
+  for (const sz of BULK_SZINTEK) {
+    $(`bulk-${kind}-s${sz}`).checked = ment.includes(sz);
+    $(`bulk-${kind}-s${sz}`).addEventListener('change', () => refreshBulk(kind));
+  }
+  $(`bulk-${kind}-view`).onclick = () => szpNyit(kind);
+  $(`bulk-${kind}-run`).onclick = () => runBulk(kind);
+}
+
+// ── 👁 Szúrópróba-lista (v1.18): cím, webcím, tartalom; koppintás: kivesz (⚖️), hosszú nyomás: megnyit ────
+const KV_JEL = "CASE WHEN TRIM(COALESCE(ai_detail, '')) IN ('', '{}') THEN '{\"kv\":1}' ELSE substr(TRIM(ai_detail), 1, length(TRIM(ai_detail)) - 1) || ',\"kv\":1}' END";
+const KV_LE = "replace(replace(COALESCE(ai_detail, ''), ',\"kv\":1', ''), '\"kv\":1', '')";
+const szp = { kind: null, cond: '', params: [], lap: 0, ki: new Set(), db: 0 };
+const urlRovid = u => String(u || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/[?#].*$/, '');
+function szpFej() {
+  const n = szp.db - szp.ki.size;
+  $('szp-fej').innerHTML = `${szp.kind === 'del' ? '🗑 törölni' : '📖 olvasni'} · szint: ${esc(bulkSzintek(szp.kind).join(', '))} · <b>${fmt(szp.db)}</b> cikk` +
+    (szp.ki.size ? ` · ⚖️ kivéve: <b>${fmt(szp.ki.size)}</b>` : '') + '<br>Koppintás: kivesz / visszatesz · hosszú nyomás: megnyitja a cikket';
+  const btn = $('szp-run');
+  btn.className = szp.kind === 'del' ? 'big-btn danger' : 'big-btn blue2';
+  btn.textContent = `${bulkFelirat(szp.kind)} (${fmt(n)} cikk${szp.ki.size ? `, ${fmt(szp.ki.size)} kivéve` : ''})`;
+  btn.disabled = n <= 0;
+}
+async function szpLap() {
+  const rows = await q(act, `SELECT id, COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(url, ''), COALESCE(note, ''), COALESCE(ai_score, 0) FROM bookmarks WHERE ${szp.cond}
+    ORDER BY ai_score DESC, id DESC LIMIT 200 OFFSET ${szp.lap * 200}`, szp.params);
+  szp.lap++;
+  const box = $('szp-lista');
+  for (const [id, cim, url, note, pont] of rows) {
+    const d = document.createElement('div');
+    d.className = 'szp-sor' + (szp.ki.has(Number(id)) ? ' ki' : '');
+    d.dataset.id = id; d.dataset.url = url;
+    const n = String(note).trim();
+    d.innerHTML = `<div class="szp-t"><span class="szp-sz">${szintBol(pont)}</span>${esc(cim)}</div><div class="szp-u">${esc(urlRovid(url))}</div>` +
+      (n ? `<div class="szp-n">${esc(n)}</div>${n.length > 160 ? '<div class="szp-tb">▾ több</div>' : ''}` : '');
+    box.appendChild(d);
+  }
+  $('szp-tobb').style.display = szp.lap * 200 < szp.db ? '' : 'none';
+  $('szp-tobb').textContent = `⬇ Még 200 (${fmt(Math.min(szp.lap * 200, szp.db))} / ${fmt(szp.db)})`;
+}
+async function szpNyit(kind) {
+  const l = bulkSzintek(kind); if (!l.length || !DBS[act].open) return;
+  Object.assign(szp, { kind, cond: aiBulkCond(l), params: [bulkDec(kind)], lap: 0, ki: new Set() });
+  try {
+    szp.db = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${szp.cond}`, szp.params);
+    $('szp-cim').textContent = `👁 Szúrópróba – ${kind === 'del' ? '🗑 törölni' : '📖 olvasni'}`;
+    $('szp-lista').innerHTML = '';
+    showModal('szp-overlay');
+    await szpLap();
+    szpFej();
+  } catch (e) { toast('❌ ' + errText(e), 4000); }
+}
+async function szpKivesz(sor) {
+  const id = Number(sor.dataset.id), ki = !szp.ki.has(id);
+  try {
+    await run(act, `UPDATE bookmarks SET ai_detail = ${ki ? KV_JEL : KV_LE} WHERE id = ?`, [id]);
+    if (ki) szp.ki.add(id); else szp.ki.delete(id);
+    sor.classList.toggle('ki', ki);
+    szpFej();
+  } catch (e) { toast('❌ ' + errText(e), 4000); }
+}
+{
+  const box = $('szp-lista');
+  let tartas = null, hosszu = false, x0 = 0, y0 = 0;
+  box.addEventListener('pointerdown', ev => {
+    const sor = ev.target.closest('.szp-sor'); if (!sor) return;
+    hosszu = false; x0 = ev.clientX; y0 = ev.clientY;
+    tartas = setTimeout(async () => {
+      hosszu = true; tartas = null;
+      if (sor.dataset.url) { try { await NATIVE.openUrl({ url: sor.dataset.url }); } catch (e) { toast('❌ ' + errText(e), 4000); } }
+    }, 550);
+  });
+  const megse = () => { if (tartas) { clearTimeout(tartas); tartas = null; } };
+  box.addEventListener('pointermove', ev => { if (Math.abs(ev.clientX - x0) > 10 || Math.abs(ev.clientY - y0) > 10) megse(); });
+  box.addEventListener('pointerup', megse);
+  box.addEventListener('pointercancel', megse);
+  box.addEventListener('contextmenu', ev => ev.preventDefault());
+  box.addEventListener('click', ev => {
+    const sor = ev.target.closest('.szp-sor'); if (!sor) return;
+    if (hosszu) { hosszu = false; return; }
+    if (ev.target.closest('.szp-tb')) {
+      const n = sor.querySelector('.szp-n'); const nyit = !n.classList.contains('nyit');
+      n.classList.toggle('nyit', nyit); ev.target.textContent = nyit ? '▴ kevesebb' : '▾ több';
+      return;
+    }
+    szpKivesz(sor);
+  });
+}
+$('szp-tobb').onclick = () => szpLap().catch(e => toast('❌ ' + errText(e), 4000));
+$('szp-run').onclick = async () => {
+  if (await runBulk(szp.kind)) closeModal('szp-overlay');
+  else { refreshBulk(szp.kind); }
+};
+$('szp-overlay').querySelector('[data-close]').addEventListener('click', () => { refreshBulk(szp.kind); scheduleStats(0); });
+
 $('ai-limit-apply').onclick = () => {
-  const v = parsePct($('ai-limit').value);
-  if (v == null) { toast('⚠️ 0 és 100 közötti számot írj', 3000); $('ai-limit').value = aiLimit; return; }
-  aiLimit = v; lsSet('ck_ai_limit', String(v)); $('ai-limit').value = v;
-  toast(`🤖 Bizonytalan: ${v}% alatt`); scheduleStats(0); if (cur) paintCard(cur);
+  const v = parseSzint($('ai-limit').value);
+  if (v == null) { toast('⚠️ 1 és 5 közötti szintet írj', 3000); $('ai-limit').value = aiSzint; return; }
+  aiSzint = v; aiLimit = limitOf(v); lsSet('ck_ai_szint', String(v)); $('ai-limit').value = v;
+  toast(`🤖 Bizonytalan: ${v}. szint vagy alatta`); scheduleStats(0); if (cur) paintCard(cur);
 };
 
 // A ⚙️ Beállítások fülei (settings-tabs.js). Egy fül adatai akkor frissülnek, amikor megnyitod.
@@ -577,7 +673,7 @@ async function showSettings() {
   const c = getStoredColors();
   Object.entries(COLOR_INPUT_MAP).forEach(([k, key]) => { $('col-' + k).value = c[key]; $('prev-' + k).style.background = prevColor(c[key]); });
   $('btn-lock-sec').value = btnLockMs / 1000;
-  $('ai-limit').value = aiLimit;
+  $('ai-limit').value = aiSzint;
   $('mhtml-result').style.display = 'none';
   $('csere-result').style.display = 'none';
   document.querySelectorAll('.act-db').forEach(e => { e.textContent = DB_FILES[act]; });
@@ -652,9 +748,9 @@ function aiWhere(draft) {
   if (t.who === 'ai') {
     where.push("COALESCE(decision, '') = ''", "COALESCE(ai_decision, '') <> ''");
     if (t.sug !== 'all') { where.push('ai_decision = ?'); params.push(t.sug); }
-    const to = t.unsure ? Math.min(t.to, aiLimit - 1) : t.to;
-    if (t.from > 0) { where.push('ai_score >= CAST(? AS INTEGER)'); params.push(t.from); }
-    if (to < 100) { where.push('COALESCE(ai_score, 0) <= CAST(? AS INTEGER)'); params.push(to); }
+    const to = t.unsure ? Math.min(t.to, aiSzint) : t.to;          // v1.18: szintek
+    if (t.from > 1) { where.push('ai_score >= CAST(? AS INTEGER)'); params.push(SZINT_MIN[t.from]); }
+    if (to < 5) { where.push('COALESCE(ai_score, 0) <= CAST(? AS INTEGER)'); params.push(SZINT_MAX[to]); }
     if (t.kv === 'csak') where.push(KV_SQL); else if (t.kv === 'nelkul') where.push('NOT ' + KV_SQL);
   } else {
     if (t.dec.size) { const l = [...t.dec]; where.push(`decision IN (${l.map(() => '?').join(',')})`); params.push(...l); }
@@ -765,7 +861,7 @@ async function refreshStats() {
     $('stat-del').textContent = fmt(by.torolni || 0); $('stat-prot').textContent = fmt(prot);
     const [aiN, aiUnsure, aiKv] = ai.length ? ai[0] : [0, 0, 0];
     $('stat-ai').textContent = aiN ? (aiUnsure ? `⚠${fmt(aiUnsure)}` : fmt(aiN)) : '–';
-    $('stat-ai-line').innerHTML = aiN ? `🤖 AI-javaslat eldöntetlen: <b>${fmt(aiN)}</b> · ebből bizonytalan (&lt;${aiLimit}%): <b>${fmt(aiUnsure || 0)}</b>` + (aiKv ? ` · ⚖️ különvélemény: <b>${fmt(aiKv)}</b>` : '') : '';
+    $('stat-ai-line').innerHTML = aiN ? `🤖 AI-javaslat eldöntetlen: <b>${fmt(aiN)}</b> · ebből bizonytalan (≤ ${aiSzint}. szint): <b>${fmt(aiUnsure || 0)}</b>` + (aiKv ? ` · ⚖️ különvélemény: <b>${fmt(aiKv)}</b>` : '') : '';
     $('exp-count').textContent = fmt(exp);
     fitModeNums();
   } catch { /* a statisztika nem kritikus */ }
@@ -815,7 +911,9 @@ function parseAiDetail(s) {
     if (!v || typeof v !== 'object') return null;
     const d = String(v.d ?? v.decision ?? v.dontes ?? '').toLowerCase();
     const p = Number(v.p ?? v.score ?? v.pct ?? v.szazalek);
-    return { name: AI_NAMES[String(name).toLowerCase()] || String(name), d: d.startsWith('t') ? 'torolni' : d ? 'olvasni' : '', p: Number.isFinite(p) ? Math.round(p) : null, r: String(v.r ?? v.reason ?? v.indoklas ?? ''), q: String(v.q ?? '') };
+    const sz = Number(v.s);
+    return { name: AI_NAMES[String(name).toLowerCase()] || String(name), d: d.startsWith('t') ? 'torolni' : d ? 'olvasni' : '', p: Number.isFinite(p) ? Math.round(p) : null,
+      s: sz >= 1 && sz <= 5 ? Math.round(sz) : (Number.isFinite(p) ? szintBol(p) : null), r: String(v.r ?? v.reason ?? v.indoklas ?? ''), q: String(v.q ?? '') };
   };
   const list = Array.isArray(o) ? o.map((v, i) => one(v.name || v.ai || `AI ${i + 1}`, v)) : Object.entries(o).map(([k, v]) => one(k, v));
   return list.filter(Boolean);
@@ -868,10 +966,10 @@ function paintCard(r) {
   if (r.ai_decision) {
     const det = parseAiDetail(r.ai_detail);
     const unsure = r.ai_score != null && Number(r.ai_score) < aiLimit;
-    const kv = det.some(x => x.d === 'olvasni') && det.some(x => x.d === 'torolni');      // v1.17.1: ⚖️ különvélemény
+    const kv = (det.some(x => x.d === 'olvasni') && det.some(x => x.d === 'torolni')) || /"kv":1/.test(r.ai_detail || '');      // v1.17.1: ⚖️ különvélemény
     th += `<div class="tri-box ai${unsure || kv ? ' unsure' : ''}">` +
-      det.map(x => `<div class="ai-row">${sugIcon(x.d)} <b>${esc(x.name)}</b> ${x.p != null ? `${x.p}%` : ''}${x.r ? `<div class="ai-why">${esc(x.r)}</div>` : ''}${x.q ? `<div class="ai-why">❓ ${esc(x.q)}</div>` : ''}</div>`).join('') +
-      `<div class="ai-row ai-sum">${sugIcon(r.ai_decision)} <b>Közös: ${r.ai_decision === 'torolni' ? 'törölni' : 'olvasni'}</b> ${r.ai_score != null ? `<b class="pct">${esc(r.ai_score)}%</b>` : ''}${kv ? ' <span class="warn">⚖️ különvélemény</span>' : unsure ? ` <span class="warn">⚠ bizonytalan (&lt;${aiLimit}%)</span>` : ''}</div>` +
+      det.map(x => `<div class="ai-row">${sugIcon(x.d)} <b>${esc(x.name)}</b> ${x.s ? `${x.s} – ${SZINT_NEV[x.s]}` : ''}${x.r ? `<div class="ai-why">${esc(x.r)}</div>` : ''}${x.q ? `<div class="ai-why">❓ ${esc(x.q)}</div>` : ''}</div>`).join('') +
+      `<div class="ai-row ai-sum">${sugIcon(r.ai_decision)} <b>Közös: ${r.ai_decision === 'torolni' ? 'törölni' : 'olvasni'}</b> ${r.ai_score != null ? `<b class="pct">${szintBol(r.ai_score)} – ${SZINT_NEV[szintBol(r.ai_score)]}</b>` : ''}${kv ? ' <span class="warn">⚖️ különvélemény</span>' : unsure ? ` <span class="warn">⚠ bizonytalan (≤ ${aiSzint}. szint)</span>` : ''}</div>` +
       (r.ai_reason ? `<div class="ai-why">${esc(r.ai_reason)}</div>` : '') + '</div>';
   }
   // v1.8: 🧩 az illő saját szabályok, 🆕 új eset (nincs rá szabály és hasonló indokolt döntés)
@@ -1097,7 +1195,7 @@ function readTriDraft() {
   const who = document.querySelector('input[name="tf-who"]:checked');
   const sug = document.querySelector('input[name="tf-sug"]:checked');
   const rel = document.querySelector('input[name="tf-ai"]:checked');
-  let from = parsePct($('tf-from').value) ?? 0, to = parsePct($('tf-to').value) ?? 100;
+  let from = parseSzint($('tf-from').value) ?? 1, to = parseSzint($('tf-to').value) ?? 5;
   if (from > to) [from, to] = [to, from];
   return {
     who: who ? who.value : 'ai', sug: sug ? sug.value : 'all', from, to, unsure: $('tf-unsure').checked, pctSort: $('tf-pctsort').checked,
@@ -1109,7 +1207,7 @@ function paintTriWho() {
   const d = readTriDraft();
   $('tf-ai-part').style.display = d.who === 'ai' ? '' : 'none';
   $('tf-mine-part').style.display = d.who === 'ai' ? 'none' : '';
-  $('tf-unsure-lbl').textContent = `⚠ Csak a bizonytalanok (a határ alatt: ${aiLimit}%)`;
+  $('tf-unsure-lbl').textContent = `⚠ Csak a bizonytalanok (${aiSzint}. szint vagy alatta)`;
 }
 async function paintTriSum() {
   const tok = ++triSumTok;
@@ -1140,7 +1238,7 @@ async function applyTriFilter(d) {
   toast(`🧠 ${fmt(allIds.length)} cikk`, 2000);
 }
 $('tf-apply').onclick = () => applyTriFilter(readTriDraft());
-$('tf-clear').onclick = () => applyTriFilter({ who: 'ai', sug: 'all', from: 0, to: 100, unsure: false, kv: 'all', dec: new Set(), aiRel: 'all', noReason: false, pctSort: true });
+$('tf-clear').onclick = () => applyTriFilter({ who: 'ai', sug: 'all', from: 1, to: 5, unsure: false, kv: 'all', dec: new Set(), aiRel: 'all', noReason: false, pctSort: true });
 $('btn-mode-ai').onclick = () => {
   if (!DBS[act].open) { toast('⚠️ Nincs megnyitott adatbázis'); return; }
   if (viewMode !== 'ai') setMode('ai');

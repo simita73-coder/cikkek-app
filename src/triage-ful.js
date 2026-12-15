@@ -91,6 +91,10 @@ const normD = d => (String(d || '').toLowerCase().startsWith('t') ? 'torolni' : 
 const pad = n => String(n).padStart(2, '0');
 const mikor = ms => { if (!ms) return '–'; const d = new Date(ms); return `${d.getMonth() + 1}.${pad(d.getDate())}. ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const dollar = mikro => { const v = Number(mikro || 0) / 1e6; return '$' + (v < 0.01 && v > 0 ? v.toFixed(4) : v.toFixed(2)).replace('.', ','); };
+// v1.18: 5 szint (a régi, %-os vélemények sávonként)
+const SZ_MIN = [0, 0, 55, 70, 80, 90];
+const szintBol = p => { const n = Number(p); for (let s = 5; s > 1; s--) if (n >= SZ_MIN[s]) return s; return 1; };
+const vSzint = v => (Number(v.s) >= 1 && Number(v.s) <= 5 ? Math.round(Number(v.s)) : v.p != null ? szintBol(v.p) : null);
 const tartam = ms => { const s = Math.round(ms / 1000); return s >= 3600 ? `${Math.floor(s / 3600)} ó ${Math.floor(s % 3600 / 60)} p` : s >= 60 ? `${Math.floor(s / 60)} p ${s % 60} mp` : `${s} mp`; };
 const egeszVagy = (v, a, b) => { const n = Number(String(v ?? '').trim()); return Number.isInteger(n) && n >= a && n <= b ? n : null; };
 const tsNow = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
@@ -201,8 +205,8 @@ export function createTriageTab(env) {
     'tg-d-indok': 'd_indok', 'tg-d-nelkul': 'd_nelkul', 'tg-d-aiok': 'd_aiok', 'tg-cel-hr': 'cel_hr', 'tg-cel-hb': 'cel_hb', 'tg-cel-bm': 'cel_bm',
     'tg-csak-tart': 'csakTartalom', 'tg-veletlen': 'veletlen', 'tg-dontottek': 'dontottekIs', 'tg-lepcsos': 'lepcsos' };
   const LEPTETO = { adag: ['tg-adag', 100, 50000, 'Adag mérete'], db: ['tg-db', 1, 500000, 'Cikkek száma'], hasonlo: ['tg-hasonlo', 0, 20, 'Hasonló döntések'],
-    kerdesHatar: ['tg-khatar', 0, 100, 'Kérdés-határ (%)'], kerdesMax: ['tg-kmax', 0, 1000, 'Kérdések futásonként'], megjMax: ['tg-megjmax', 1, 100000, 'Megjegyzések futásonként'],
-    lepcsoHatar: ['tg-lhatar', 0, 100, '🪜 Lépcsős határ (%)'] };
+    kerdesSzint: ['tg-khatar', 1, 5, '❓ Kérdés-határ (szint)'], kerdesMax: ['tg-kmax', 0, 1000, 'Kérdések futásonként'], megjMax: ['tg-megjmax', 1, 100000, 'Megjegyzések futásonként'],
+    lepcsoSzint: ['tg-lhatar', 1, 5, '🪜 Lépcsős határ (szint)'] };
   function paintBeall() {
     const a = all || {};
     for (const [id, k] of Object.entries(JELOLOK)) $(id).checked = !!a[k];
@@ -265,12 +269,12 @@ export function createTriageTab(env) {
     const k = kerdesek[kIdx];
     const ai = AI.filter(x => k.det[x]).map(x => {
       const v = k.det[x];
-      return `<div class="ai-row">${normD(v.d) === 'torolni' ? '🗑' : normD(v.d) ? '📖' : '⚠️'} <b>${AI_NEV[x]}</b> ${v.p != null ? v.p + '%' : ''}` +
+      return `<div class="ai-row">${normD(v.d) === 'torolni' ? '🗑' : normD(v.d) ? '📖' : '⚠️'} <b>${AI_NEV[x]}</b> ${vSzint(v) != null ? vSzint(v) + '. szint' : ''}` +
         (v.q ? `<div class="tg-q">❓ ${esc(v.q)}</div>` : v.r ? `<div class="ai-why">${esc(v.r)}</div>` : '') + '</div>';
     }).join('');
     box.innerHTML = `<div class="tg-kartya"><div class="tg-kfej">${kIdx + 1} / ${kerdesek.length} · ${esc(env.dbFile(k.db))} · ${esc(k.dom)}${k.kat ? ' · ' + esc(k.kat) : ''}</div>` +
       `<div class="tg-kcim">${esc(k.cim)}</div>${k.note ? `<div class="ai-note">${esc(k.note)}</div>` : ''}` +
-      `<div class="tri-box ai">${ai}<div class="ai-row ai-sum">Közös: ${k.d === 'torolni' ? '🗑 törölni' : '📖 olvasni'} ${k.p != null ? `<b>${k.p}%</b>` : ''}</div></div>` +
+      `<div class="tri-box ai">${ai}<div class="ai-row ai-sum">Közös: ${k.d === 'torolni' ? '🗑 törölni' : '📖 olvasni'} ${k.p != null ? `<b>${szintBol(k.p)}. szint</b>` : ''}</div></div>` +
       `<textarea id="tg-valasz" class="txt-input" rows="3" placeholder="✍️ A válaszod (indoklás) – ebből tanul a következő profil"></textarea>` +
       `<div class="tt-row"><button class="big-btn2" id="tg-k-kell">📖 Kell</button><button class="big-btn2" id="tg-k-nem">🗑 Nem kell</button></div>` +
       `<div class="tt-row"><button class="big-btn2" id="tg-k-tovabb">⏭ Később</button><button class="big-btn2" id="tg-k-szab">➕ Szabálynak</button><button class="big-btn2" id="tg-k-nyit">🌐 Cikk</button></div></div>`;
