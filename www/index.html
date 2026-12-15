@@ -351,7 +351,9 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 #stat-tt:not(:empty)+#stat-gy{margin-left:10px}
 #gy-reszlet{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);overflow:hidden}
 #gy-reszlet:empty{display:none}
-.szp-lista{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);overflow:hidden}
+.szp-lista{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);flex:1 1 auto;min-height:120px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#szp-overlay .modal-body>:not(.szp-lista){flex-shrink:0}
+.szp-lista>.szp-sor{flex-shrink:0;touch-action:pan-y}
 .szp-sor{padding:8px 10px;border-bottom:1px solid var(--border);font-size:13px;user-select:none;-webkit-user-select:none;cursor:pointer}
 .szp-sor:last-child{border-bottom:none}
 .szp-sor .szp-t{font-weight:600;color:var(--txt)}

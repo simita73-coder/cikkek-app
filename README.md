@@ -341,6 +341,7 @@ v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, ker
 
 ## Verziók
 
+- **v1.18.1** – javítás: a 👁 szúrópróba-lista görgethető (a lista maga görög, a fejléc és a gombok helyben maradnak).
 - **v1.18** – **5 szint** a % helyett: 5 Egyértelmű · 4 Nagyon valószínű · 3 Valószínű · 2 Bizonytalan · 1 Nem dönthető el.
   Az AI-k szintet adnak (`"szint"`, az ai_detail-ben `"s"`); a közös szint az egyetértők szintjeinek átlaga (kerekítve,
   különvéleménynél a többségé); az ai_score a szint %-értéke (95 / 85 / 75 / 60 / 50), a régi %-os cikkek sávonként kapnak
