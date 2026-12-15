@@ -744,7 +744,8 @@ public final class Tartalom {
         return sb.toString();
     }
 
-    static final Pattern GPT5 = Pattern.compile("^(o\\d|gpt-5)");
+    /** Az új (gondolkodó) OpenAI-modellek: max_completion_tokens kell, temperature nem – o1…o9, gpt-5, gpt-6, … (v1.16.1: a 6-os és újabbak is). */
+    static final Pattern GPT5 = Pattern.compile("^(o\\d|gpt-([5-9]|\\d{2,}))");
     static final long[] VARAKOZAS = {0, 15000, 45000, 90000};
 
     /** Szolgáltató-független hívás; 429 / 5xx esetén háromszor újrapróbál (15, 45, 90 mp), utána AIHiba. */

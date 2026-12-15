@@ -174,6 +174,7 @@ public final class Triage {
         public String nev = "";
         public String csoport = "kell";      // kell | fugg | nem
         public List<String> kulcsszavak = new ArrayList<>();
+        public List<String> kivetelek = new ArrayList<>();   // v1.17: ezekkel a szavakkal AI-hoz megy, nélkülük törölhető
         public String indoklas = "";
         public String igen = "";
         public String nem = "";
@@ -217,6 +218,13 @@ public final class Triage {
                         akt.kulcsszavak.add(x);
                     }
                 }
+            } else if (k.equals("kivetelek") || k.equals("kivetel") || k.equals("kivetel szavak")) {
+                for (String w : v.split(",")) {
+                    String x = Tartalom.fold(w).trim();
+                    if (!x.isEmpty()) {
+                        akt.kivetelek.add(x);
+                    }
+                }
             } else if (k.equals("indoklas") || k.equals("indok")) {
                 akt.indoklas = v;
             } else if (k.equals("igen") || k.equals("kell ha")) {
@@ -256,6 +264,55 @@ public final class Triage {
     public static String holSzoveg(String cim, String cimkek, String kategoria, String url) {
         return " " + Tartalom.fold((cim == null ? "" : cim) + " " + (cimkek == null ? "" : cimkek) + " "
                 + (kategoria == null ? "" : kategoria) + " " + (url == null ? "" : url)) + " ";
+    }
+
+    /** v1.17: a kivétel-szavak helye: a cím, a címkék és a webcím (a kategória nélkül). */
+    public static String holKivetel(String cim, String cimkek, String url) {
+        return holSzoveg(cim, cimkek, "", url);
+    }
+
+    /**
+     * v1.17: egy cikk sorsa a kijelölt szabályok szerint (csak a szöveg alapján): 0 – nem illik egyikre sem; 1 – AI-hoz megy;
+     * 2 – törölhető. Törölhető, ha egy kijelölt, kivétel-szavas szabályra illik, a kivétel-szavai közül egy sincs benne, és
+     * más szabály nem védi: minden más illő szabály „nem kell” csoportú, és annak a kivétel-szavai sincsenek benne.
+     */
+    public static int sors(List<Szabaly> kijeloltek, List<Szabaly> mind, String hol, String holKiv) {
+        List<Szabaly> illoKij = new ArrayList<>();
+        for (Szabaly s : kijeloltek) {
+            if (illikBarmelyik(hol, s.kulcsszavak)) {
+                illoKij.add(s);
+            }
+        }
+        if (illoKij.isEmpty()) {
+            return 0;
+        }
+        List<Szabaly> illoMind = new ArrayList<>();
+        for (Szabaly s : mind) {
+            if (illikBarmelyik(hol, s.kulcsszavak)) {
+                illoMind.add(s);
+            }
+        }
+        for (Szabaly r : illoKij) {
+            if (torolheto(r, illoMind, holKiv)) {
+                return 2;
+            }
+        }
+        return 1;
+    }
+
+    static boolean torolheto(Szabaly r, List<Szabaly> illoMind, String holKiv) {
+        if (r.kivetelek.isEmpty() || illikBarmelyik(holKiv, r.kivetelek)) {
+            return false;
+        }
+        for (Szabaly x : illoMind) {
+            if (x.nev.equals(r.nev)) {
+                continue;
+            }
+            if (!"nem".equals(x.csoport) || illikBarmelyik(holKiv, x.kivetelek)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Illik-e valamelyik (már összehajtott) kulcsszó. */
@@ -321,6 +378,9 @@ public final class Triage {
             }
             if (!s.nem.isEmpty()) {
                 b.append("\n    Nem kell, ha: ").append(s.nem);
+            }
+            if (!s.kivetelek.isEmpty()) {
+                b.append("\n    Kivétel-szavak (ha ilyen van a címben, érdemes alaposan megnézni): ").append(String.join(", ", s.kivetelek));
             }
             for (String[] p : s.peldak) {
                 b.append("\n    Példa (").append("-".equals(p[0]) ? "NEM KELL" : "KELL").append("): ").append(p[1]);
@@ -649,7 +709,10 @@ public final class Triage {
         return v;
     }
 
-    /** Közös döntés: a többség átlaga × (egyetértők / 3); egyenlőségnél a nagyobb átlag, végül az olvasni. */
+    /**
+     * Közös döntés (v1.17.1): ha minden válaszoló AI egyetért, a számaik sima átlaga; ha nem (⚖️ különvélemény), a többség
+     * átlaga – a különvéleményes a saját %-ával az ai_detail-ben marad. Egyenlő szavazatnál a nagyobb átlag, végül az olvasni.
+     */
     public static final class Kozos {
         public String d;                     // null: senki nem válaszolt
         public int p;
@@ -687,17 +750,25 @@ public final class Triage {
         double ao = olv.isEmpty() ? -1 : olv.stream().mapToInt(Integer::intValue).average().orElse(0);
         double at = tor.isEmpty() ? -1 : tor.stream().mapToInt(Integer::intValue).average().orElse(0);
         boolean olvNyer = olv.size() != tor.size() ? olv.size() > tor.size() : ao >= at;
-        List<Integer> l = olvNyer ? olv : tor;
-        double atl = olvNyer ? ao : at;
         k.d = olvNyer ? "olvasni" : "torolni";
-        k.p = (int) Math.max(0, Math.min(100, Math.round(atl * l.size() / 3.0)));
+        k.p = (int) Math.max(0, Math.min(100, Math.round(olvNyer ? ao : at)));
         k.r = per.get(olvNyer ? olvTop : torTop).r;
         k.egyhangu = olv.isEmpty() || tor.isEmpty();
         return k;
     }
 
+    /** v1.17 (kompatibilitás): az osztó már nem számít – a közös % mindig a (többség) átlaga. */
+    public static Kozos kozos(Map<String, Velemeny> per, int oszto) {
+        return kozos(per);
+    }
+
     /** Az ai_detail JSON: {"openai": {"d","p","r","q"}, …, "t": idő, "hiba": 1, "kerdes": 1, "uj": 1}. */
     public static String reszletJson(Map<String, Velemeny> per, String ido, boolean kerdes, boolean uj) {
+        return reszletJson(per, ido, kerdes, uj, false);
+    }
+
+    /** v1.17: lepcso – a 🪜 lépcsős mód első körében bizonytalan, a 2. kör (a többi AI) még hátravan. */
+    public static String reszletJson(Map<String, Velemeny> per, String ido, boolean kerdes, boolean uj, boolean lepcso) {
         Map<String, Object> o = new LinkedHashMap<>();
         boolean hiba = false;
         for (String ai : AI) {
@@ -725,7 +796,56 @@ public final class Triage {
         if (uj) {
             o.put("uj", 1L);
         }
+        if (lepcso) {
+            o.put("lepcso", 1L);
+        }
         return Tartalom.Json.ir(o);
+    }
+
+    /** v1.17: a korábbi vélemények az ai_detail JSON-ból (a hibásak nélkül) – a 🪜 2. körhöz. */
+    public static Map<String, Velemeny> korabbiVelemenyek(String det) {
+        Map<String, Velemeny> out = new LinkedHashMap<>();
+        Object o;
+        try {
+            o = Tartalom.Json.olvas(det == null ? "" : det);
+        } catch (RuntimeException e) {
+            return out;
+        }
+        if (!(o instanceof Map)) {
+            return out;
+        }
+        for (String ai : AI) {
+            Object x = ((Map<?, ?>) o).get(ai);
+            if (!(x instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> m = (Map<?, ?>) x;
+            Velemeny v = new Velemeny();
+            v.d = normDontes(m.get("d"));
+            v.p = (int) Math.max(0, Math.min(100, Tartalom.Json.szam(m.get("p"))));
+            v.r = Tartalom.szoveg(m.get("r"));
+            v.q = Tartalom.szoveg(m.get("q"));
+            if (!v.d.isEmpty() && !v.r.startsWith("Hiba:")) {
+                out.put(ai, v);
+            }
+        }
+        return out;
+    }
+
+    /** v1.17 🪜: bizonytalan-e az első kör (egy AI) véleménye: a % a határ alatt van, vagy az AI kérdezett. */
+    public static boolean lepcsoBizonytalan(Kozos k, Map<String, Velemeny> per, int hatar) {
+        if (k.d == null) {
+            return false;
+        }
+        if (k.p < hatar) {
+            return true;
+        }
+        for (Velemeny v : per.values()) {
+            if (!v.q.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Kell-e kérdés: bizonytalan (a közös % a határ alatt, vagy nem egyhangú) és valamelyik AI kérdezett. */

@@ -18,11 +18,11 @@ export const MODELLEK = {
   openai: [
     { m: 'gpt-4.1-mini', be: 0.40, ki: 1.60, n: 'jó minőség – a laptopon is ez ment' },
     { m: 'gpt-4.1-nano', be: 0.10, ki: 0.40, n: 'kb. negyedannyiba kerül, gyengébb' },
-    { m: 'gpt-5-mini', be: 0.25, ki: 2.00, n: '„gondolkodó”: lassabb, több kimenő token' },
-    { m: 'gpt-5-nano', be: 0.05, ki: 0.40, n: '„gondolkodó”, olcsó' },
+    { m: 'gpt-6.2-sol', be: 2.00, ki: 10.00, n: 'erős, „gondolkodó” (2026. nov.) – a 🧭 profilhoz ajánlott; tömeges tartalomhoz drága' },
   ],
   gemini: [
     { m: 'gemini-3.5-flash-lite', be: 0.30, ki: 2.50, n: 'gyors · fizetős projektnél 0,30 / 2,50 – ingyenes (kártya nélküli) kulcsnál írd át 0 / 0-ra' },
+    { m: 'gemini-3.7-flash', be: 0.75, ki: 3.75, n: 'a legerősebb Flash – bevezető ár 2026. dec. 31-ig, utána 1,50 / 7,50 (írd át) · a 🧭 profilhoz ajánlott' },
   ],
   claude: [
     { m: 'claude-haiku-5-5', be: 0.10, ki: 0.50, n: 'a legolcsóbb fizetős (becslés: 3000 cikk kb. 1–1,5 $)' },

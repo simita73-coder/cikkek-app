@@ -57,8 +57,11 @@ const miss = { f: new Set(), and: false, inv: false, koteg: false, fresh: false 
 const missActive = () => miss.f.size > 0 || miss.koteg || miss.fresh;
 const MISS_KEYS = ['tags', 'note', 'title', 'date', 'rovat'];
 // 🧠 Ellenőrzés: kinek a döntése (ai = AI-javaslatos, még eldöntetlen | mine = már eldöntött), javaslat, %-tartomány…
-const tflt = { who: 'ai', sug: 'all', from: 0, to: 100, unsure: false, dec: new Set(), aiRel: 'all', noReason: false, pctSort: true };
-const triFiltActive = () => tflt.who !== 'ai' || tflt.sug !== 'all' || tflt.from > 0 || tflt.to < 100 || tflt.unsure || tflt.dec.size > 0 || tflt.aiRel !== 'all' || tflt.noReason;
+const tflt = { who: 'ai', sug: 'all', from: 0, to: 100, unsure: false, kv: 'all', dec: new Set(), aiRel: 'all', noReason: false, pctSort: true };
+const triFiltActive = () => tflt.who !== 'ai' || tflt.sug !== 'all' || tflt.from > 0 || tflt.to < 100 || tflt.unsure || tflt.kv !== 'all' || tflt.dec.size > 0 || tflt.aiRel !== 'all' || tflt.noReason;
+// v1.17.1: ⚖️ különvélemény – az AI-k nem értenek egyet (van „olvasni” és „törölni” vélemény is; a laptopos, szóközös JSON-t is felismeri)
+const KV_SQL = "((COALESCE(ai_detail, '') LIKE '%\"d\":\"olvasni\"%' OR COALESCE(ai_detail, '') LIKE '%\"d\": \"olvasni\"%')"
+  + " AND (COALESCE(ai_detail, '') LIKE '%\"d\":\"torolni\"%' OR COALESCE(ai_detail, '') LIKE '%\"d\": \"torolni\"%'))";
 let sortMode = 'random';
 let lastAction = null, searchTimer = null, statsTimer = null;
 let renderTok = 0, statsTok = 0, listTok = 0, busy = false;
@@ -429,7 +432,8 @@ function needNaplo() {
 // ── beállítások ────────────────────────────────────────────────────────────────
 const DEL_COND = "decision = 'torolni' AND COALESCE(protected, 0) <> 1";
 const PROT_DEL_COND = "decision = 'torolni' AND protected = 1";
-const AI_BULK_COND = "COALESCE(decision, '') = '' AND COALESCE(protected, 0) <> 1 AND ai_decision = ? AND ai_score >= CAST(? AS INTEGER) AND ai_score <= CAST(? AS INTEGER)";
+// v1.17.1: a ⚖️ különvéleményesek kimaradnak – azokat egyesével nézed át
+const AI_BULK_COND = "COALESCE(decision, '') = '' AND COALESCE(protected, 0) <> 1 AND ai_decision = ? AND ai_score >= CAST(? AS INTEGER) AND ai_score <= CAST(? AS INTEGER) AND NOT " + KV_SQL;
 
 async function refreshFixCount() {
   const btn = $('fix-prot-btn');
@@ -513,7 +517,7 @@ for (const kind of ['del', 'read']) {
   $(`bulk-${kind}-to`).addEventListener('input', () => refreshBulk(kind));
   $(`bulk-${kind}-view`).onclick = async () => {
     const r = bulkRange(kind); if (!r) return;
-    Object.assign(tflt, { who: 'ai', sug: bulkDec(kind), from: r[0], to: r[1], unsure: false, dec: new Set(), aiRel: 'all', noReason: false, pctSort: true });
+    Object.assign(tflt, { who: 'ai', sug: bulkDec(kind), from: r[0], to: r[1], unsure: false, kv: 'nelkul', dec: new Set(), aiRel: 'all', noReason: false, pctSort: true });
     closeModal('settings-modal-overlay');
     await setMode('ai');
     toast(`👁 Szúrópróba: ${kind === 'del' ? '🗑' : '📖'} ${r[0]}–${r[1]}% – ${fmt(allIds.length)} cikk`, 3000);
@@ -651,6 +655,7 @@ function aiWhere(draft) {
     const to = t.unsure ? Math.min(t.to, aiLimit - 1) : t.to;
     if (t.from > 0) { where.push('ai_score >= CAST(? AS INTEGER)'); params.push(t.from); }
     if (to < 100) { where.push('COALESCE(ai_score, 0) <= CAST(? AS INTEGER)'); params.push(to); }
+    if (t.kv === 'csak') where.push(KV_SQL); else if (t.kv === 'nelkul') where.push('NOT ' + KV_SQL);
   } else {
     if (t.dec.size) { const l = [...t.dec]; where.push(`decision IN (${l.map(() => '?').join(',')})`); params.push(...l); }
     else where.push("COALESCE(decision, '') <> ''");
@@ -750,7 +755,7 @@ async function refreshStats() {
     const rows = await q(act, 'SELECT COALESCE(decision, \'\'), COUNT(*), SUM(CASE WHEN protected = 1 THEN 1 ELSE 0 END) FROM bookmarks GROUP BY 1');
     let total = 0, prot = 0; const by = {};
     for (const [d, n, p] of rows) { total += n; prot += (p || 0); by[d] = n; }
-    const ai = await q(act, `SELECT COUNT(*), SUM(CASE WHEN COALESCE(ai_score, 0) < CAST(? AS INTEGER) THEN 1 ELSE 0 END) FROM bookmarks WHERE COALESCE(decision, '') = '' AND COALESCE(ai_decision, '') <> ''`, [aiLimit]);
+    const ai = await q(act, `SELECT COUNT(*), SUM(CASE WHEN COALESCE(ai_score, 0) < CAST(? AS INTEGER) THEN 1 ELSE 0 END), SUM(CASE WHEN ${KV_SQL} THEN 1 ELSE 0 END) FROM bookmarks WHERE COALESCE(decision, '') = '' AND COALESCE(ai_decision, '') <> ''`, [aiLimit]);
     let exp = 0;
     const expDb = act === 'hb' ? 'hb' : 'hr';               // a 📚 gomb száma: a megjelenített HR / HB fájlé
     if (DBS[expDb].open) exp = await qVal(expDb, "SELECT COUNT(*) FROM bookmarks WHERE decision IN ('menteni', 'olvasni')");
@@ -758,9 +763,9 @@ async function refreshStats() {
     $('stat-total').textContent = fmt(total); $('stat-seen').textContent = fmt((by[''] || 0) + (by.olvasni || 0) + (by.menteni || 0));
     $('stat-marked').textContent = fmt(by.menteni || 0); $('stat-read').textContent = fmt(by.olvasni || 0);
     $('stat-del').textContent = fmt(by.torolni || 0); $('stat-prot').textContent = fmt(prot);
-    const [aiN, aiUnsure] = ai.length ? ai[0] : [0, 0];
+    const [aiN, aiUnsure, aiKv] = ai.length ? ai[0] : [0, 0, 0];
     $('stat-ai').textContent = aiN ? (aiUnsure ? `⚠${fmt(aiUnsure)}` : fmt(aiN)) : '–';
-    $('stat-ai-line').innerHTML = aiN ? `🤖 AI-javaslat eldöntetlen: <b>${fmt(aiN)}</b> · ebből bizonytalan (&lt;${aiLimit}%): <b>${fmt(aiUnsure || 0)}</b>` : '';
+    $('stat-ai-line').innerHTML = aiN ? `🤖 AI-javaslat eldöntetlen: <b>${fmt(aiN)}</b> · ebből bizonytalan (&lt;${aiLimit}%): <b>${fmt(aiUnsure || 0)}</b>` + (aiKv ? ` · ⚖️ különvélemény: <b>${fmt(aiKv)}</b>` : '') : '';
     $('exp-count').textContent = fmt(exp);
     fitModeNums();
   } catch { /* a statisztika nem kritikus */ }
@@ -863,9 +868,10 @@ function paintCard(r) {
   if (r.ai_decision) {
     const det = parseAiDetail(r.ai_detail);
     const unsure = r.ai_score != null && Number(r.ai_score) < aiLimit;
-    th += `<div class="tri-box ai${unsure ? ' unsure' : ''}">` +
+    const kv = det.some(x => x.d === 'olvasni') && det.some(x => x.d === 'torolni');      // v1.17.1: ⚖️ különvélemény
+    th += `<div class="tri-box ai${unsure || kv ? ' unsure' : ''}">` +
       det.map(x => `<div class="ai-row">${sugIcon(x.d)} <b>${esc(x.name)}</b> ${x.p != null ? `${x.p}%` : ''}${x.r ? `<div class="ai-why">${esc(x.r)}</div>` : ''}${x.q ? `<div class="ai-why">❓ ${esc(x.q)}</div>` : ''}</div>`).join('') +
-      `<div class="ai-row ai-sum">${sugIcon(r.ai_decision)} <b>Közös: ${r.ai_decision === 'torolni' ? 'törölni' : 'olvasni'}</b> ${r.ai_score != null ? `<b class="pct">${esc(r.ai_score)}%</b>` : ''}${unsure ? ` <span class="warn">⚠ bizonytalan (&lt;${aiLimit}%)</span>` : ''}</div>` +
+      `<div class="ai-row ai-sum">${sugIcon(r.ai_decision)} <b>Közös: ${r.ai_decision === 'torolni' ? 'törölni' : 'olvasni'}</b> ${r.ai_score != null ? `<b class="pct">${esc(r.ai_score)}%</b>` : ''}${kv ? ' <span class="warn">⚖️ különvélemény</span>' : unsure ? ` <span class="warn">⚠ bizonytalan (&lt;${aiLimit}%)</span>` : ''}</div>` +
       (r.ai_reason ? `<div class="ai-why">${esc(r.ai_reason)}</div>` : '') + '</div>';
   }
   // v1.8: 🧩 az illő saját szabályok, 🆕 új eset (nincs rá szabály és hasonló indokolt döntés)
@@ -1095,6 +1101,7 @@ function readTriDraft() {
   if (from > to) [from, to] = [to, from];
   return {
     who: who ? who.value : 'ai', sug: sug ? sug.value : 'all', from, to, unsure: $('tf-unsure').checked, pctSort: $('tf-pctsort').checked,
+    kv: $('tf-kv').checked ? 'csak' : (tflt.kv === 'nelkul' ? 'nelkul' : 'all'),
     dec: new Set(TRI_DECS.filter(k => $('tf-dec-' + k).checked)), aiRel: rel ? rel.value : 'all', noReason: $('tf-noreason').checked,
   };
 }
@@ -1118,7 +1125,7 @@ function openTriFilter() {
   document.querySelectorAll('input[name="tf-sug"]').forEach(r => { r.checked = r.value === tflt.sug; });
   document.querySelectorAll('input[name="tf-ai"]').forEach(r => { r.checked = r.value === tflt.aiRel; });
   $('tf-from').value = tflt.from; $('tf-to').value = tflt.to;
-  $('tf-unsure').checked = tflt.unsure; $('tf-pctsort').checked = tflt.pctSort;
+  $('tf-unsure').checked = tflt.unsure; $('tf-pctsort').checked = tflt.pctSort; $('tf-kv').checked = tflt.kv === 'csak';
   TRI_DECS.forEach(k => { $('tf-dec-' + k).checked = tflt.dec.has(k); });
   $('tf-noreason').checked = tflt.noReason;
   $('tf-sum').textContent = '…';
@@ -1133,7 +1140,7 @@ async function applyTriFilter(d) {
   toast(`🧠 ${fmt(allIds.length)} cikk`, 2000);
 }
 $('tf-apply').onclick = () => applyTriFilter(readTriDraft());
-$('tf-clear').onclick = () => applyTriFilter({ who: 'ai', sug: 'all', from: 0, to: 100, unsure: false, dec: new Set(), aiRel: 'all', noReason: false, pctSort: true });
+$('tf-clear').onclick = () => applyTriFilter({ who: 'ai', sug: 'all', from: 0, to: 100, unsure: false, kv: 'all', dec: new Set(), aiRel: 'all', noReason: false, pctSort: true });
 $('btn-mode-ai').onclick = () => {
   if (!DBS[act].open) { toast('⚠️ Nincs megnyitott adatbázis'); return; }
   if (viewMode !== 'ai') setMode('ai');
@@ -1849,6 +1856,27 @@ const triageTab = createTriageTab({
   onValtozas: csakKartya => { if (currentRec()) renderCard(); if (!csakKartya) scheduleStats(0); },
   aiLimit: () => aiLimit,
   act: () => act,
+  naploNyitva: () => naplo.isOpen(),
+  // v1.17: 🗑 a kijelölt szabályok kivétel-szó nélküli cikkeinek tömeges törlése – biztonsági mentés, majd adagonként:
+  // „törölni” (a szabály nevével, decided_by = szabaly – így a profilt nem befolyásolja) → napló → törlés
+  tomegesTorles: async (db, ids, ok, onProg) => {
+    if (!needNaplo()) throw new Error('A napló nincs megnyitva');
+    try { await backupDb(db, true); } catch (e) { if (!confirm(`A biztonsági mentés nem sikerült (${errText(e)}).\nFolytatod mentés nélkül?`)) throw new Error('Megszakítva (nincs biztonsági mentés)'); }
+    let k = 0;
+    const ADAG = 500;
+    for (let i = 0; i < ids.length; i += ADAG) {
+      const lista = ids.slice(i, i + ADAG).map(Number).filter(Number.isFinite).join(',');
+      if (!lista) continue;
+      const t = tsNow();
+      await run(db, `UPDATE bookmarks SET decision = 'torolni', decided_by = 'szabaly', decided_at = ?, reason = ?, updated_at = ? WHERE id IN (${lista}) AND COALESCE(decision, '') = '' AND COALESCE(protected, 0) <> 1`, [t, ok, t]);
+      k += await removeRows(db, `id IN (${lista}) AND decision = 'torolni' AND decided_by = 'szabaly' AND COALESCE(protected, 0) <> 1`);
+      if (onProg) onProg(Math.min(i + ADAG, ids.length), ids.length);
+    }
+    lastAction = null;
+    if (db === act) await loadRecords();
+    scheduleStats(0); refreshSettingsCounts();
+    return k;
+  },
   // v1.16: 🧩 👁 Megnézem – a főoldalon a szabály kulcsszavai (VAGY), ékezetfüggetlenül, a címben, címkében, rovatban, webcímben
   szabalyMutat: async (db, kulcsszavak, nev) => {
     ['chk-title', 'chk-tags', 'chk-source', 'chk-url'].forEach(id => { $(id).checked = true; });

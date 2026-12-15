@@ -572,6 +572,7 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
         <div class="stepper"><span class="sl">-tól</span><button data-step="tf-from" data-d="-1">−</button><input type="number" id="tf-from" class="txt-input" min="0" max="100" step="1" inputmode="numeric"><button data-step="tf-from" data-d="1">+</button><span class="pc">%</span></div>
         <div class="stepper" style="margin-top:6px"><span class="sl">-ig</span><button data-step="tf-to" data-d="-1">−</button><input type="number" id="tf-to" class="txt-input" min="0" max="100" step="1" inputmode="numeric"><button data-step="tf-to" data-d="1">+</button><span class="pc">%</span></div>
         <div class="check-row"><input type="checkbox" id="tf-unsure"><label for="tf-unsure" id="tf-unsure-lbl">⚠ Csak a bizonytalanok</label></div>
+        <div class="check-row"><input type="checkbox" id="tf-kv"><label for="tf-kv">⚖️ Csak a különvéleményesek (az AI-k nem értenek egyet – egyesével átnézendők)</label></div>
         <div class="check-row" style="border-bottom:none"><input type="checkbox" id="tf-pctsort" checked><label for="tf-pctsort">↑ A legbizonytalanabb elöl (% szerint)</label></div>
       </div>
 
@@ -938,7 +939,7 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
             <input type="number" id="ai-limit" class="txt-input" min="0" max="100" step="1" inputmode="numeric" style="flex:1;min-width:0">
             <button class="big-btn2" id="ai-limit-apply" style="flex:1;margin:0">✔ Alkalmaz</button>
           </div>
-          <div class="info">Alapértelmezés: 70%. A 🧠 Ellenőrzésben ezek külön szűrhetők, és a kártyán „⚠ bizonytalan” jelet kapnak. Közös %: ha mindhárom AI egyetért, az átlaguk; ha 2:1, a többség átlaga × ⅔.</div>
+          <div class="info">Alapértelmezés: 70%. A 🧠 Ellenőrzésben ezek külön szűrhetők, és a kártyán „⚠ bizonytalan” jelet kapnak. Közös %: ha mindhárom AI egyetért, a három szám átlaga; ha nem (⚖️ különvélemény), a két egyező AI átlaga – a harmadik a saját %-ával látszik a kártyán. A ⚖️ különvéleményesek kimaradnak az alábbi tömeges jóváhagyásból: a 🧠 szűrőben külön előhívhatók, egyesével átnézendők.</div>
 
           <div class="bulk-box read">
             <h4>📖 Olvasásra javasoltak jóváhagyása (<span class="act-db">hr.db</span>)</h4>
@@ -1022,6 +1023,12 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <button class="big-btn" id="tg-javaslat">🤖 AI-javaslatok indítása</button>
           <div class="tt-row"><button class="big-btn2" id="tg-profil">📊 Profil készítése</button><button class="big-btn2" id="tg-megj">🗒 Megjegyzések írása</button></div>
           <button class="big-btn danger" id="tg-stop" style="display:none">⏹ Leállítás</button>
+          <div class="check-row"><input type="checkbox" id="tg-lepcsos"><label for="tg-lepcsos">🪜 Lépcsős mód: előbb csak a Claude dönt, a bizonytalanokat a 2. körben a másik kettő is megnézi</label></div>
+          <div id="tg-lepcso-be">
+            <div class="field-label">🪜 Bizonytalan, ha a Claude bizonyossága ez alatt van (vagy kérdezett) (alap: 80)</div>
+            <div class="stepper"><button data-tg="lepcsoHatar:-5">−</button><input type="number" id="tg-lhatar" class="txt-input" min="0" max="100" step="5" inputmode="numeric"><button data-tg="lepcsoHatar:5">+</button><button class="big-btn2 tt-ok" data-tg-ok="lepcsoHatar">✔ Alkalmaz</button></div>
+            <button class="big-btn2" id="tg-masodik">🪜 2. kör: a bizonytalanok → GPT + Gemini</button>
+          </div>
           <div class="box" id="tg-koltseg" style="font-size:12px">–</div>
           <div class="info">A három AI a 🧩 saját szabályaid, a 📊 profilod és a leghasonlóbb korábbi döntéseid alapján javasol 📖 vagy 🗑 – a javaslatok a megszokott 🤖 szűrőkben és a kártyán látszanak. Az állandó értesítésben látod, hol tart (zárolt képernyővel is fut). A kulcsok és az árak a 📝 Tartalom fülön vannak.</div>
         </div>
@@ -1091,6 +1098,8 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
             <div class="seg" id="tg-sz-csop"><button data-cs="kell">✅ kell</button><button data-cs="fugg">⚖️ attól függ</button><button data-cs="nem">🗑 nem kell</button></div>
             <div class="field-label">Kulcsszavak (vesszővel)</div>
             <textarea id="tg-sz-kulcs" class="txt-input" rows="2" placeholder="tudomány, kutatás, felfedezés"></textarea>
+            <div class="field-label">🔎 Kivétel-szavak (vesszővel) – ezekkel a szavakkal az AI-hoz megy, nélkülük a 🗑 tömeges törlés törölheti</div>
+            <textarea id="tg-sz-kiv" class="txt-input" rows="2" placeholder="baleset, sérülés, kórház, meghalt, betegség, dopping"></textarea>
             <div class="field-label">Indoklás (egy mondat)</div>
             <textarea id="tg-sz-indok" class="txt-input" rows="2"></textarea>
             <div class="field-label">Mikor kell (főleg az „attól függ”-nél)</div>
@@ -1111,13 +1120,17 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
           <div class="box" id="tg-kij-info">–</div>
           <button class="big-btn2" id="tg-kij-mutat">👁 Megnézem a főoldalon</button>
           <button class="big-btn" id="tg-kij-triage">🧭 Triage a kijelöltekre (a cím alapján)</button>
+          <div class="box" id="tg-kij-futas" style="font-size:13px">–</div>
+          <button class="big-btn2" id="tg-kij-masodik" style="display:none">🪜 2. kör: a bizonytalanok → GPT + Gemini</button>
+          <button class="big-btn danger" id="tg-kij-torol">🗑 Tömeges törlés (kivétel-szó nélküliek)</button>
+          <div id="tg-kij-minta" class="tg-kartya" style="display:none"></div>
           <div class="field-label">📝 Tartalom az olvasásra javasoltakhoz és a bizonytalanokhoz – ezzel az AI-val:</div>
           <div class="seg" id="tg-kij-ai"><button data-ai="koteg">📦 Claude kötegelt</button><button data-ai="claude">Claude</button><button data-ai="openai">GPT</button><button data-ai="gemini">Gemini</button></div>
           <div class="box" id="tg-kij-tart">–</div>
           <button class="big-btn2" id="tg-kij-tartalom">📝 Tartalom, majd 🧭 Triage</button>
           <div class="box" id="tg-lanc" style="display:none"></div>
           <button class="big-btn2" id="tg-lanc-stop" style="display:none">✖ A lánc megszakítása</button>
-          <div class="info">A modell és az ár a 📝 Tartalom fülön választott (AI-nként megjegyezve); a kötegelt mód csak Claude-dal megy – olcsóbb, de órákig tarthat. A lánc az app bezárása után is folytatódik: ha a köteg visszajött, a következő megnyitáskor magától indul a 🧭. A 🧭 csak javasol – a jóváhagyás az 🤖 AI fülön marad.</div>
+          <div class="info">A modell és az ár a 📝 Tartalom fülön választott (AI-nként megjegyezve); a kötegelt mód csak Claude-dal megy – olcsóbb, de órákig tarthat. A lánc az app bezárása után is folytatódik: ha a köteg visszajött, a következő megnyitáskor magától indul a 🧭. A 🧭 csak javasol – a jóváhagyás az 🤖 AI fülön marad. A 🗑 tömeges törlés csak a kivétel-szavas szabályok kivétel-szó nélküli cikkeit törli (a védetteket, a tartalommal rendelkezőket, az „olvasni” javaslatúakat és a más szabállyal védetteket soha), minta és megerősítés után, biztonsági mentéssel, a naplóba.</div>
         </div>
 
         <div class="section">

@@ -1,4 +1,4 @@
-# Cikkek – v1.16
+# Cikkek – v1.17
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -340,6 +340,21 @@ valódi SQLite-tal (profil, javaslat, kérdés, AI kiesése, leállítás, megje
 v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, keretbeli gomb, takaró, görgetés, képek, MHTML).
 
 ## Verziók
+
+- **v1.17.1** – a közös %: ha minden AI egyetért, a számaik **sima átlaga**; ha nem (**⚖️ különvélemény**), a két egyező
+  AI átlaga – a harmadik a saját %-ával látszik a kártyán (a régi „× egyetértők / 3” megszűnt; a meglévő számok maradnak).
+  A ⚖️ különvéleményesek: jel a kártyán, szám a statisztika-sorban, külön 🧠 szűrő – és kimaradnak az 🤖 AI fül tömeges
+  jóváhagyásából (a szúrópróbából is), mert egyesével átnézendők.
+- **v1.17** – 🧩 **kivétel-szavak** a szabályokban (a címben, címkékben, webcímben): a kijelölt szabály kivétel-szavas cikkei
+  mennek a 🧭 Triage-be, a kivétel-szó nélküliek a **🗑 tömeges törlés** gombbal törölhetők (20-as véletlen minta,
+  🔄 új minta, megerősítés, biztonsági mentés, napló; `decided_by = szabaly`, így a profilt nem befolyásolja; a védett,
+  a tartalommal rendelkező, az „olvasni” javaslatú és a más – kell / attól függ – szabállyal védett cikk sosem törölhető).
+  A szabálysorban 3 szám: eldöntetlen · 🤖 AI-ra vár · 🗑 törölhető. A 🧩 gombok alatt a futás állapota.
+  **🪜 Lépcsős mód** (kapcsoló): előbb csak a Claude dönt; ha a bizonyossága a határ (alap 80%) alatt van vagy kérdezett,
+  a cikk 2. körre vár (`"lepcso":1`), és a 🪜 2. kör gomb a többi AI-t (GPT, Gemini) kéri meg rá – ott jönnek a ❓ kérdések.
+- **v1.16.1** – az új OpenAI-modellek (gpt-6…, pl. gpt-6.2-sol) is a „gondolkodó” paraméterekkel mennek
+  (max_completion_tokens, temperature nélkül) – addig hibát adtak volna; a modell-listában: gpt-6.2-sol, gemini-3.7-flash
+  (a december 11-én megszűnt gpt-5-mini / gpt-5-nano kikerült).
 
 - **v1.16** – 🧭 Triage a kijelölt 🧩 szabályokra (jelölőnégyzet + darabszám, 👁 Megnézem, 🧭 a cím alapján, 📝 tartalom
   a bizonytalanokhoz és az olvasnivalókhoz → majd 🧭, lánc a kötegen át); a szabályok a webcímben is keresnek;

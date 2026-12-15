@@ -1125,11 +1125,11 @@ public class CikkPlugin extends Plugin {
     }
 
     private static final String[] TRIAGE_BOOL = {"forr_hr", "forr_hb", "forr_bm", "forr_naplo", "d_indok", "d_nelkul", "d_aiok",
-        "cel_hr", "cel_hb", "cel_bm", "csakTartalom", "veletlen", "dontottekIs", "ai_openai", "ai_claude", "ai_gemini"};
+        "cel_hr", "cel_hb", "cel_bm", "csakTartalom", "veletlen", "dontottekIs", "ai_openai", "ai_claude", "ai_gemini", "lepcsos"};
     private static final String[] TRIAGE_STR = {"hrPath", "hbPath", "bmPath", "naploPath", "triageDir",
         "m_openai", "m_claude", "m_gemini", "pm_openai", "pm_claude", "pm_gemini", "arak", "szabalySzuro"};
     private static final Object[][] TRIAGE_INT = {{"adag", 100, 50000}, {"db", 1, 500000}, {"hasonlo", 0, 20},
-        {"kerdesHatar", 0, 100}, {"kerdesMax", 0, 1000}, {"megjMax", 1, 100000}};
+        {"kerdesHatar", 0, 100}, {"kerdesMax", 0, 1000}, {"megjMax", 1, 100000}, {"lepcsoHatar", 0, 100}};
 
     /** v1.8: a 🧭 Triage beállításai (mind opcionális). */
     @PluginMethod
@@ -1930,8 +1930,9 @@ public class CikkPlugin extends Plugin {
                 JSObject r = new JSObject();
                 for (Map.Entry<String, int[]> e : TriageSzolgaltatas.szabalySzamok(getContext()).entrySet()) {
                     JSArray a = new JSArray();
-                    a.put(e.getValue()[0]);
-                    a.put(e.getValue()[1]);
+                    for (int x : e.getValue()) {
+                        a.put(x);
+                    }
                     r.put(e.getKey(), a);
                 }
                 JSObject o = new JSObject();
@@ -1941,6 +1942,31 @@ public class CikkPlugin extends Plugin {
                 call.reject(msg(e));
             }
         }, "szabaly-szamok").start();
+    }
+
+    /** v1.17: a kijelölt szabályok tömegesen törölhető (kivétel-szó nélküli) cikkei fájlonként ({ids: {hr: "1,2,…"}, db}). */
+    @PluginMethod
+    public void triageTorolhetok(PluginCall call) {
+        new Thread(() -> {
+            try {
+                JSObject ids = new JSObject();
+                long n = 0;
+                for (Map.Entry<String, List<Long>> e : TriageSzolgaltatas.torolhetok(getContext()).entrySet()) {
+                    StringBuilder b = new StringBuilder();
+                    for (Long id : e.getValue()) {
+                        b.append(b.length() == 0 ? "" : ",").append(id);
+                    }
+                    ids.put(e.getKey(), b.toString());
+                    n += e.getValue().size();
+                }
+                JSObject o = new JSObject();
+                o.put("ids", ids);
+                o.put("db", n);
+                call.resolve(o);
+            } catch (Exception e) {
+                call.reject(msg(e));
+            }
+        }, "szabaly-torolhetok").start();
     }
 
     /**
