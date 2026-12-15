@@ -1,4 +1,4 @@
-# Cikkek – v1.18
+# Cikkek – v1.19
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -341,6 +341,10 @@ v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, ker
 
 ## Verziók
 
+- **v1.19** – **🔄 Modellek lekérdezése** (📝 Tartalom: a modellválasztó alatt; 🧭 Triage: AI-nként, ➜ besorolás / ➜ profil):
+  a szolgáltató aktuális, szöveges modelljei (`ModellLista.java`, `src/modell-lista.js`; a kép-, hang-, beágyazó és dátumozott
+  modellek nélkül); ismeretlen árú modellnél bekéri az árat ($ / 1M token, `ck_tt_arak`). A ⚙️ fülek új sorrendje: felül
+  Fájlok · Kinézet · Napló · Törlés · Összevon, alul Gyűjtés · Tartalom · AI · Triage · MHTML.
 - **v1.18.1** – javítás: a 👁 szúrópróba-lista görgethető (a lista maga görög, a fejléc és a gombok helyben maradnak).
 - **v1.18** – **5 szint** a % helyett: 5 Egyértelmű · 4 Nagyon valószínű · 3 Valószínű · 2 Bizonytalan · 1 Nem dönthető el.
   Az AI-k szintet adnak (`"szint"`, az ai_detail-ben `"s"`); a közös szint az egyetértők szintjeinek átlaga (kerekítve,

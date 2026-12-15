@@ -9,6 +9,7 @@ import { createCsere } from './csere.js';
 import { createSettingsTabs } from './settings-tabs.js';
 import { createGyujtoTab } from './gyujto-ful.js';
 import { createTartalomTab } from './tartalom-ful.js';
+import { createModellLista } from './modell-lista.js';
 import { createTriageTab, illoSzabalyok, szabalyIndok, CSOPORT_NEV, foldHu, foldMinta } from './triage-ful.js';
 import { ALAP_FEEDS } from './alap-feeds.js';
 import { createMhtml, mhtmlOsszegzes } from './mhtml.js';
@@ -1945,8 +1946,10 @@ const gyujtoTab = createGyujtoTab({
 
 // ── 📝 Tartalomírás (⚙️ 📝 Tartalom fül) – lásd tartalom-ful.js és android-extra/Tartalom*.java ──
 // v1.8: 🧭 Triage (profil, AI-javaslatok, ❓ kérdések, 🧩 saját szabályok) – lásd triage-ful.js
+// v1.19: 🔄 modellek lekérdezése (a 📝 Tartalom és a 🧭 Triage fülön)
+const modellLista = createModellLista({ $, NATIVE, toast, esc, errText, lsGet, lsSet, showModal, closeModal });
 const triageTab = createTriageTab({
-  $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet, getPath, q, run,
+  $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet, getPath, q, run, modellValaszto: modellLista.valaszt,
   isDbOpen: db => (db === 'naplo' ? naplo.isOpen() : !!(DBS[db] && DBS[db].open)), dbFile: db => DB_FILES[db] || db,
   isTabVisible: () => $('settings-modal-overlay').classList.contains('show') && setTabs.current() === 'triage',
   openTab: tab => { showSettings().then(() => setTabs.show(tab)); },
@@ -1991,7 +1994,7 @@ const triageTab = createTriageTab({
 $('btn-pelda').onclick = () => { const r = currentRec(); if (r) triageTab.peldaKartyarol(r); };
 
 const tartalomTab = createTartalomTab({
-  $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet, getPath, q, run,
+  $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet, getPath, q, run, modellValaszto: modellLista.valaszt,
   isDbOpen: db => !!(DBS[db] && DBS[db].open), dbFile: db => DB_FILES[db] || db,
   isTabVisible: () => $('settings-modal-overlay').classList.contains('show') && setTabs.current() === 'tartalom',
   openTab: tab => { showSettings().then(() => setTabs.show(tab)); },

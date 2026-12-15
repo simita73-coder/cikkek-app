@@ -218,7 +218,8 @@ export function createTriageTab(env) {
     $('tg-aik').innerHTML = AI.map(ai => {
       const x = aik[ai] || {};
       return `<div class="tg-ai"><div class="check-row" style="border-bottom:none"><input type="checkbox" id="tg-ai-${ai}"${x.be !== false ? ' checked' : ''}>` +
-        `<label for="tg-ai-${ai}"><b>${AI_NEV[ai]}</b> ${x.kulcs ? '🔑' : '<span class="gy-err">✘ nincs kulcs (📝 Tartalom fül)</span>'}</label></div>` +
+        `<label for="tg-ai-${ai}"><b>${AI_NEV[ai]}</b> ${x.kulcs ? '🔑' : '<span class="gy-err">✘ nincs kulcs (📝 Tartalom fül)</span>'}</label>` +
+        `${x.kulcs ? `<button class="tg-mini" data-lek="${ai}" style="margin-left:auto">🔄 Modellek</button>` : ''}</div>` +
         `<div class="tt-row"><input type="text" class="txt-input mono" id="tg-m-${ai}" value="${esc(x.m || '')}" placeholder="besorolás" autocapitalize="off" spellcheck="false">` +
         `<input type="text" class="txt-input mono" id="tg-pm-${ai}" value="${esc(x.pm || '')}" placeholder="profil" autocapitalize="off" spellcheck="false"></div>` +
         `<div class="info" style="margin-top:2px">${x.profil ? `📊 profil: ${esc(mikor(x.profilIdo))} · ${fmt(x.profilDb || 0)} döntésből <button class="tg-mini" data-profil="${ai}">👁 megnéz</button>` : '📊 még nincs profil'}</div></div>`;
@@ -441,6 +442,15 @@ export function createTriageTab(env) {
     await beallit(o); paintBeall(); toast('✔ Modellek mentve (az árakat a 📝 Tartalom fülön állíthatod)', 3000);
   };
   $('tg-aik').addEventListener('click', async ev => {
+    const lek = ev.target.closest('[data-lek]');
+    if (lek) {   // v1.19: 🔄 a szolgáltató aktuális modelljei → besorolás / profil mező, mentéssel
+      const ai = lek.dataset.lek;
+      env.modellValaszto(ai, [{ k: 'm', nev: '➜ besorolás' }, { k: 'pm', nev: '➜ profil' }], async (m, cel) => {
+        $(`tg-${cel}-${ai}`).value = m;
+        $('tg-modell-ment').click();
+      }, [$('tg-m-' + ai).value.trim(), $('tg-pm-' + ai).value.trim()]);
+      return;
+    }
     const b = ev.target.closest('[data-profil]'); if (!b) return;
     const view = $('tg-profil-view');
     try {

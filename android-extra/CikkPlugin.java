@@ -1945,6 +1945,33 @@ public class CikkPlugin extends Plugin {
         }, "szabaly-szamok").start();
     }
 
+    /** v1.19: 🔄 a szolgáltató aktuális (szöveges) modelljei – a 📝 Tartalom fülön mentett kulccsal. {modellek: [{id, nev}]} */
+    @PluginMethod
+    public void modellLista(PluginCall call) {
+        String ai = call.getString("ai", "");
+        new Thread(() -> {
+            try {
+                String kulcs = TartalomSzolgaltatas.prefs(getContext()).getString("kulcs_" + ai, "").trim();
+                if (kulcs.isEmpty()) {
+                    call.reject("Nincs mentett kulcs ehhez az AI-hoz (📝 Tartalom fül)");
+                    return;
+                }
+                JSArray a = new JSArray();
+                for (ModellLista.Modell m : ModellLista.lekerdez(ai, kulcs, ModellLista.HALOZAT)) {
+                    JSObject o = new JSObject();
+                    o.put("id", m.id);
+                    o.put("nev", m.nev);
+                    a.put(o);
+                }
+                JSObject r = new JSObject();
+                r.put("modellek", a);
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject(msg(e));
+            }
+        }, "modell-lista").start();
+    }
+
     /** v1.17: a kijelölt szabályok tömegesen törölhető (kivétel-szó nélküli) cikkei fájlonként ({ids: {hr: "1,2,…"}, db}). */
     @PluginMethod
     public void triageTorolhetok(PluginCall call) {

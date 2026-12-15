@@ -345,6 +345,13 @@ export function createTartalomTab(env) {
     if ($('tt-modell').value === EGYENI) { $('tt-egyeni-sor').style.display = ''; $('tt-egyeni').focus(); return; }
     modellValaszt($('tt-modell').value);
   };
+  // v1.19: 🔄 a szolgáltató aktuális modelljei – a választott a listába kerül (egyéniként, ha új)
+  $('tt-modell-lek').onclick = () => env.modellValaszto($('tt-ai').value, [{ k: 'm', nev: '✔ Ezt választom' }], async m => {
+    const ai = $('tt-ai').value;
+    if (!MODELLEK[ai].some(x => x.m === m)) { const l = egyeniModellek(ai); if (!l.includes(m)) { l.push(m); lsSet('ck_tt_egyeni_' + ai, JSON.stringify(l)); } }
+    await modellValaszt(m);
+    toast(`🤖 ${AI_NEV[ai]} · ${m}`, 2500);
+  }, [$('tt-modell').value]);
   $('tt-egyeni-ok').onclick = async () => {
     const m = $('tt-egyeni').value.trim();
     if (!/^[A-Za-z0-9._:\-/]+$/.test(m)) { toast('⚠️ Írd be a modell pontos nevét (pl. gpt-4.1-mini)', 3000); return; }
