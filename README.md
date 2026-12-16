@@ -1,4 +1,4 @@
-# Cikkek – v1.19
+# Cikkek – v1.20
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -341,6 +341,14 @@ v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, ker
 
 ## Verziók
 
+- **v1.20** – a 🧭 Triage fül egyszerűsítve, a munka sorrendjében: 📁 fájlok · 🤖 döntő AI-k (kapcsolók) · ① 🧩 szabályok ·
+  ② 📋 **szabály-javaslat** (a kivétel-szó nélküli cikkek „🗑 törölni · 5” javaslatot kapnak AI nélkül – nem töröl; a régi
+  🗑 tömeges törlés megszűnt) · ③ 🧭 döntés egy ▶ Indítás gombbal (🧩 a kijelöltekre / 🌐 minden eldöntetlenre, egy futás) ·
+  ④ 📝 tartalom a bizonytalanokhoz (≤ 3. szint) és az olvasásra javasoltakhoz, majd újra döntés (⚡ azonnal / 📦 kötegelt,
+  📦 köteg-állapot: elküldve, kész x / y, visszajött) · ⑤ ❓ minden kérdés · ⑥ ➜ jóváhagyás · 🕘 napló (összecsukva).
+  Új fül: **🧠 AI-beállítások** (modellek, 📊 profil, hasonló döntések – alap 0, kérdés-határ, szabály-indok – alap ki, szabályok
+  szövegként); a ⚙️ fülek 2×6-ban. Kivéve: 🪜 lépcsős mód, „csak tartalommal”, 🎲 véletlen, 📈 pontosság, 🗒 megjegyzések,
+  kérdés-korlát.
 - **v1.19** – **🔄 Modellek lekérdezése** (📝 Tartalom: a modellválasztó alatt; 🧭 Triage: AI-nként, ➜ besorolás / ➜ profil):
   a szolgáltató aktuális, szöveges modelljei (`ModellLista.java`, `src/modell-lista.js`; a kép-, hang-, beágyazó és dátumozott
   modellek nélkül); ismeretlen árú modellnél bekéri az árat ($ / 1M token, `ck_tt_arak`). A ⚙️ fülek új sorrendje: felül

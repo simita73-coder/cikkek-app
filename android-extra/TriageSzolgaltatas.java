@@ -278,7 +278,7 @@ public class TriageSzolgaltatas extends Service {
     /** v1.17: a tömeges törléshez a cikk maga is törölhető: nem védett, nincs tartalma / megjegyzése, az AI nem „olvasni”-t javasolt. */
     /** v1.17 🪜: a 2. körre váró cikkek feltétele. */
     static final String MASODIK_FELT = "COALESCE(decision, '') = '' AND (COALESCE(ai_detail, '') LIKE '%\"lepcso\":1%' OR COALESCE(ai_detail, '') LIKE '%\"lepcso\": 1%')";
-    static final String TOROLHETO_DB = "COALESCE(protected, 0) <> 1 AND TRIM(COALESCE(note, '')) = '' AND COALESCE(ai_decision, '') <> 'olvasni'";
+    static final String TOROLHETO_DB = "COALESCE(protected, 0) <> 1 AND TRIM(COALESCE(note, '')) = '' AND COALESCE(ai_decision, '') = ''";  // v1.20: még nincs javaslata
     /** Az eldöntetlen, webcímes cikkek (a szabályos számolás és törlés alapja). */
     static final String ELDONTETLEN = "COALESCE(decision, '') = '' AND COALESCE(url, '') <> ''";
 
@@ -417,6 +417,53 @@ public class TriageSzolgaltatas extends Service {
         return out;
     }
 
+    /**
+     * v1.20 ② 📋 szabály-javaslat: a kijelölt szabályok kivétel-szó nélküli cikkei „🗑 törölni · 5 – Egyértelmű” javaslatot
+     * kapnak – AI nélkül, ingyen. Nem töröl: a jóváhagyás az 🤖 AI fülön (👁 szúrópróba-listával) a felhasználóé.
+     * Visszaad: fájlonként a javasolt cikkek száma.
+     */
+    static Map<String, Integer> szabalyJavaslat(Context ctx) {
+        SharedPreferences sp = prefs(ctx);
+        List<Triage.Szabaly> kij = kijeloltSzabalyok(sp, szabalyok(sp));
+        StringBuilder nevek = new StringBuilder();
+        for (Triage.Szabaly x : kij) {
+            nevek.append(nevek.length() == 0 ? "" : ", ").append(x.nev);
+        }
+        String ok = "🧩 " + nevek + ": nincs kivétel-szó (szabály-javaslat)";
+        Map<String, Object> det = new LinkedHashMap<>();
+        det.put("szabaly", nevek.toString());
+        det.put("s", 5L);
+        det.put("t", Gyujto.most("yyyy-MM-dd HH:mm:ss"));
+        String detJson = Tartalom.Json.ir(det);
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (Map.Entry<String, List<Long>> e : torolhetok(ctx).entrySet()) {
+            SQLiteDatabase d = nyit(path(sp, e.getKey()), true);
+            int n = 0;
+            try {
+                d.beginTransaction();
+                try {
+                    SQLiteStatement st = d.compileStatement("UPDATE bookmarks SET ai_decision = 'torolni', ai_score = ?, ai_reason = ?, ai_detail = ?"
+                            + " WHERE id = ? AND COALESCE(decision, '') = '' AND COALESCE(ai_decision, '') = ''");
+                    for (Long id : e.getValue()) {
+                        st.bindLong(1, Triage.SZINT_P[5]);
+                        st.bindString(2, ok);
+                        st.bindString(3, detJson);
+                        st.bindLong(4, id);
+                        n += st.executeUpdateDelete();
+                    }
+                    st.close();
+                    d.setTransactionSuccessful();
+                } finally {
+                    d.endTransaction();
+                }
+            } finally {
+                d.close();
+            }
+            out.put(e.getKey(), n);
+        }
+        return out;
+    }
+
     /** v1.17: a kijelölt szabályok tömegesen törölhető cikkei fájlonként (cél → azonosítók). */
     static Map<String, List<Long>> torolhetok(Context ctx) {
         SharedPreferences sp = prefs(ctx);
@@ -543,7 +590,7 @@ public class TriageSzolgaltatas extends Service {
         }
         r.put("adag", sp.getInt("adag", 3000));
         r.put("db", sp.getInt("db", 1000));
-        r.put("hasonlo", sp.getInt("hasonlo", 8));
+        r.put("hasonlo", sp.getInt("hasonlo", 0));
         r.put("kerdesHatar", sp.getInt("kerdesHatar", 50));
         r.put("kerdesSzint", sp.getInt("kerdesSzint", 1));               // v1.18
         r.put("lepcsoSzint", sp.getInt("lepcsoSzint", 3));               // v1.18
@@ -846,7 +893,7 @@ public class TriageSzolgaltatas extends Service {
 
         /** A besorolandó cikkek feltétele: eldöntetlen, (tartalommal), és még nincs javaslata / a tartalom újabb / hibás volt. */
         String feltetel(boolean dontott) {
-            return feltetel(dontott, be(sp, "csakTartalom"));
+            return feltetel(dontott, false);        // v1.20: a „csak tartalommal” kapcsoló megszűnt
         }
 
         String feltetel(boolean dontott, boolean csakTartalom) {
@@ -860,11 +907,11 @@ public class TriageSzolgaltatas extends Service {
             if ("masodik".equals(feladat)) {
                 return masodikSor(dbs, n);
             }
-            boolean veletlen = be(sp, "veletlen");
+            boolean veletlen = false;               // v1.20: mindig a legújabbak (a 🎲 kapcsoló megszűnt)
             List<Tetel> eld = new ArrayList<>();
             List<Tetel> dnt = new ArrayList<>();
             for (Map.Entry<String, SQLiteDatabase> e : dbs.entrySet()) {
-                for (int k = 0; k < (be(sp, "dontottekIs") ? 2 : 1); k++) {
+                for (int k = 0; k < 1; k++) {
                     boolean dontott = k == 1;
                     String sql = "SELECT id, COALESCE(NULLIF(pub_date, ''), add_date, '') AS dt FROM bookmarks WHERE " + feltetel(dontott)
                             + (veletlen ? " ORDER BY RANDOM()" : " ORDER BY dt DESC") + " LIMIT " + n;
@@ -932,7 +979,7 @@ public class TriageSzolgaltatas extends Service {
                 okVege = "Nincs kijelölt szabály (vagy nincs kulcsszava)";
                 return new ArrayList<>();
             }
-            boolean veletlen = be(sp, "veletlen");
+            boolean veletlen = false;               // v1.20: mindig a legújabbak (a 🎲 kapcsoló megszűnt)
             List<Triage.Szabaly> szab = szabalyok(sp);
             List<Triage.Szabaly> kij = kijeloltSzabalyok(sp, szab);
             List<Tetel> out = new ArrayList<>();
@@ -1012,7 +1059,7 @@ public class TriageSzolgaltatas extends Service {
             }
             // v1.17 🪜 lépcsős mód: az első körben csak egy AI (a Claude, ha be van kapcsolva) – a 2. kör a többi
             boolean masodik = "masodik".equals(feladat);
-            boolean lepcsos = !masodik && be(sp, "lepcsos") && modellek.size() > 1;
+            boolean lepcsos = false;                // v1.20: a 🪜 lépcsős mód megszűnt (alapból egy AI dönt; ④ tartalom + újra döntés)
             int lepcsoHatar = sp.getInt("lepcsoSzint", 3);          // v1.18: szint (ennyi vagy alatta → 2. kör)
             if (lepcsos) {
                 String elso = modellek.containsKey("claude") ? "claude" : modellek.keySet().iterator().next();
@@ -1022,8 +1069,8 @@ public class TriageSzolgaltatas extends Service {
             List<Triage.Szabaly> szab = szabalyok(sp);
             String szSzoveg = Triage.szabalySzoveg(szab);
             int hatar = sp.getInt("kerdesSzint", 1);               // v1.18: ❓ kérdés, ha a szint ennyi vagy alatta
-            int kerdesMax = sp.getInt("kerdesMax", 30);
-            int k = Math.max(0, sp.getInt("hasonlo", 8));
+            int kerdesMax = Integer.MAX_VALUE;      // v1.20: minden kérdés a listába kerül
+            int k = Math.max(0, sp.getInt("hasonlo", 0));          // v1.20: alapból 0 (kikapcsolva)
             allapot("A hasonló döntések keresője…");
             jelez(true);
             Triage.Hasonlo idx = new Triage.Hasonlo(dontesek(sp, true, true, false, null));

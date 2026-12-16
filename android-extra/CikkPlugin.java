@@ -1972,6 +1972,31 @@ public class CikkPlugin extends Plugin {
         }, "modell-lista").start();
     }
 
+    /** v1.20 ② 📋 szabály-javaslat: a kijelölt szabályok kivétel-szó nélküli cikkei „🗑 törölni · 5” javaslatot kapnak (AI nélkül). */
+    @PluginMethod
+    public void triageSzabalyJavaslat(PluginCall call) {
+        if (TriageSzolgaltatas.fut()) {
+            call.reject("Fut egy Triage-feladat – várd meg a végét");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                JSObject r = new JSObject();
+                long n = 0;
+                for (Map.Entry<String, Integer> e : TriageSzolgaltatas.szabalyJavaslat(getContext()).entrySet()) {
+                    r.put(e.getKey(), e.getValue());
+                    n += e.getValue();
+                }
+                JSObject o = new JSObject();
+                o.put("fajlok", r);
+                o.put("db", n);
+                call.resolve(o);
+            } catch (Exception e) {
+                call.reject(msg(e));
+            }
+        }, "szabaly-javaslat").start();
+    }
+
     /** v1.17: a kijelölt szabályok tömegesen törölhető (kivétel-szó nélküli) cikkei fájlonként ({ids: {hr: "1,2,…"}, db}). */
     @PluginMethod
     public void triageTorolhetok(PluginCall call) {

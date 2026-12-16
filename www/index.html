@@ -319,7 +319,7 @@ body.ai-mode #stats-row{border-bottom-color:var(--green)}
 select.txt-input{appearance:auto}
 
 /* ⚙️ beállítások fülei (v1.3) */
-#set-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:8px 8px;border-bottom:1px solid var(--border);flex-shrink:0;background:var(--bg2)}   /* v1.6.2: két sor, soronként 5 */
+#set-tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;padding:8px 8px;border-bottom:1px solid var(--border);flex-shrink:0;background:var(--bg2)}   /* v1.6.2: két sor, soronként 5 */
 .st-tab{min-width:0;background:#000;border:1px solid var(--btn-border,rgba(255,255,255,0.28));color:var(--txt2);border-radius:var(--r2);padding:7px 2px 6px;display:flex;flex-direction:column;align-items:center;gap:4px}
 body.light .st-tab{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22))}
 .st-tab span{font-size:18px;line-height:1}
@@ -351,6 +351,11 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
 #stat-tt:not(:empty)+#stat-gy{margin-left:10px}
 #gy-reszlet{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);overflow:hidden}
 #gy-reszlet:empty{display:none}
+.tg-koteg{font-size:13px;line-height:1.5}
+hr.tg-hr{border:none;border-top:1px solid var(--border2);margin:6px 0}
+details.tg-reszlet>summary{cursor:pointer;list-style:none}
+details.tg-reszlet>summary::before{content:"▸ ";color:var(--txt3)}
+details.tg-reszlet[open]>summary::before{content:"▾ "}
 .szp-lista{display:flex;flex-direction:column;border:1px solid var(--border2);border-radius:var(--r2);flex:1 1 auto;min-height:120px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 #szp-overlay .modal-body>:not(.szp-lista){flex-shrink:0}
 .szp-lista>.szp-sor{flex-shrink:0;touch-action:pan-y}
@@ -694,6 +699,7 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
       <button class="st-tab" data-tab="naplo"><span>📓</span><small>Napló</small></button>
       <button class="st-tab" data-tab="del"><span>🗑</span><small>Törlés</small></button>
       <button class="st-tab" data-tab="csere"><span>🔀</span><small>Összevon</small></button>
+      <button class="st-tab" data-tab="aibe"><span>🧠</span><small>AI-beáll.</small></button>
       <button class="st-tab" data-tab="gyujtes"><span>📡</span><small>Gyűjtés</small></button>
       <button class="st-tab" data-tab="tartalom"><span>📝</span><small>Tartalom</small></button>
       <button class="st-tab" data-tab="ai"><span>🤖</span><small>AI</small></button>
@@ -1043,31 +1049,111 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
       <div class="set-page" data-page="triage">
         <div class="section">
           <h3>🧭 Triage</h3>
-          <div class="box" id="tg-status">–</div>
-          <button class="big-btn" id="tg-javaslat">🤖 AI-javaslatok indítása</button>
-          <div class="tt-row"><button class="big-btn2" id="tg-profil">📊 Profil készítése</button><button class="big-btn2" id="tg-megj">🗒 Megjegyzések írása</button></div>
-          <button class="big-btn danger" id="tg-stop" style="display:none">⏹ Leállítás</button>
-          <div class="check-row"><input type="checkbox" id="tg-lepcsos"><label for="tg-lepcsos">🪜 Lépcsős mód: előbb csak a Claude dönt, a bizonytalanokat a 2. körben a másik kettő is megnézi</label></div>
-          <div id="tg-lepcso-be">
-            <div class="field-label">🪜 2. körre megy, ha a Claude szintje ennyi vagy alatta (vagy kérdezett) (alap: 3)</div>
-            <div class="stepper"><button data-tg="lepcsoSzint:-1">−</button><input type="number" id="tg-lhatar" class="txt-input" min="1" max="5" step="1" inputmode="numeric"><button data-tg="lepcsoSzint:1">+</button><button class="big-btn2 tt-ok" data-tg-ok="lepcsoSzint">✔ Alkalmaz</button></div>
-            <button class="big-btn2" id="tg-masodik">🪜 2. kör: a bizonytalanok → GPT + Gemini</button>
-          </div>
-          <div class="box" id="tg-koltseg" style="font-size:12px">–</div>
-          <div class="info">A három AI a 🧩 saját szabályaid, a 📊 profilod és a leghasonlóbb korábbi döntéseid alapján javasol 📖 vagy 🗑 – a javaslatok a megszokott 🤖 szűrőkben és a kártyán látszanak. Az állandó értesítésben látod, hol tart (zárolt képernyővel is fut). A kulcsok és az árak a 📝 Tartalom fülön vannak.</div>
+          <div class="field-label">📁 Melyik fájlok cikkeiről döntsön</div>
+          <div class="check-row"><input type="checkbox" id="tg-cel-hr"><label for="tg-cel-hr">📰 hr.db</label></div>
+          <div class="check-row"><input type="checkbox" id="tg-cel-hb"><label for="tg-cel-hb">🏹 hb.db</label></div>
+          <div class="check-row"><input type="checkbox" id="tg-cel-bm"><label for="tg-cel-bm">📚 bm.db</label></div>
+          <div class="field-label">🤖 Döntő AI-k – ami be van kapcsolva, az dönt (az egyenleged szerint)</div>
+          <div class="check-row"><input type="checkbox" id="tg-dai-claude"><label for="tg-dai-claude" id="tg-dai-claude-l">Claude</label></div>
+          <div class="check-row"><input type="checkbox" id="tg-dai-openai"><label for="tg-dai-openai" id="tg-dai-openai-l">GPT</label></div>
+          <div class="check-row"><input type="checkbox" id="tg-dai-gemini"><label for="tg-dai-gemini" id="tg-dai-gemini-l">Gemini</label></div>
         </div>
 
         <div class="section">
-          <h3>❓ Kérdések az AI-któl</h3>
+          <h3>① 🧩 Szabályok</h3>
+          <div class="box" id="tg-pelda-info" style="display:none"></div>
+          <div id="tg-szab-lista" class="tg-lista"></div>
+          <div class="box" id="tg-kij-info">–</div>
+          <div class="tt-row"><button class="big-btn2" id="tg-szab-uj">➕ Új szabály</button><button class="big-btn2" id="tg-kij-mutat">👁 Megnézem a főoldalon</button></div>
+          <div id="tg-szab-edit" class="tg-edit" style="display:none">
+            <div class="field-label">Név</div>
+            <input type="text" id="tg-sz-nev" class="txt-input" placeholder="pl. Tudomány">
+            <div class="field-label">Csoport</div>
+            <div class="seg" id="tg-sz-csop"><button data-cs="kell">✅ kell</button><button data-cs="fugg">⚖️ attól függ</button><button data-cs="nem">🗑 nem kell</button></div>
+            <div class="field-label">Kulcsszavak (vesszővel)</div>
+            <textarea id="tg-sz-kulcs" class="txt-input" rows="2" placeholder="tudomány, kutatás, felfedezés"></textarea>
+            <div class="field-label">🔎 Kivétel-szavak (vesszővel) – ezekkel a szavakkal az AI-hoz megy, nélkülük a ② szabály-javaslat „törölni” javaslatot ad</div>
+            <textarea id="tg-sz-kiv" class="txt-input" rows="2" placeholder="pl.: baleset, sérülés, kórház (üres = nincs kivétel-szó)"></textarea>
+            <div class="field-label">Indoklás (egy mondat)</div>
+            <textarea id="tg-sz-indok" class="txt-input" rows="2"></textarea>
+            <div class="field-label">Mikor kell (főleg az „attól függ”-nél)</div>
+            <textarea id="tg-sz-igen" class="txt-input" rows="2"></textarea>
+            <div class="field-label">Mikor nem kell</div>
+            <textarea id="tg-sz-nem" class="txt-input" rows="2"></textarea>
+            <div class="field-label">Példák – soronként: <span class="mono">+ Cím | webcím</span> (kell) vagy <span class="mono">- Cím | webcím</span> (nem kell)</div>
+            <textarea id="tg-sz-peldak" class="txt-input mono" rows="3"></textarea>
+            <div class="tt-row"><button class="big-btn2" id="tg-sz-ment">💾 Mentés</button><button class="big-btn2" id="tg-sz-megse">Mégse</button></div>
+            <button class="big-btn danger" id="tg-sz-torol">🗑 Szabály törlése</button>
+          </div>
+          <div class="info">A négyzettel jelöld ki, mire fusson a ② és a ③ · ✏️ szerkesztés. A kulcsszavakat és a kivétel-szavakat a címben, a címkékben és a webcímben keresi, ékezettől függetlenül.</div>
+        </div>
+
+        <div class="section">
+          <h3>② 📋 Szabály-javaslat</h3>
+          <div class="box" id="tg-sjav-info">–</div>
+          <button class="big-btn2" id="tg-sjav">📋 „Törölni” javaslat a kivétel-szó nélkülieknek</button>
+          <div class="info">AI nélkül, ingyen: a kijelölt szabály kivétel-szó nélküli cikkei „🗑 törölni · 5 – Egyértelmű” javaslatot kapnak. Nem töröl semmit – a jóváhagyás a ⑥-ban (🤖 AI fül, 👁 szúrópróba-lista) a tiéd. A védett, a tartalommal rendelkező és a más „kell” / „attól függ” szabályra is illő cikk kimarad.</div>
+        </div>
+
+        <div class="section">
+          <h3>③ 🧭 Döntés a cím alapján</h3>
+          <div class="field-label">Mire fusson</div>
+          <div class="seg" id="tg-mire"><button data-mire="szabaly">🧩 A kijelölt szabályokra</button><button data-mire="minden">🌐 Minden eldöntetlenre</button></div>
+          <div class="field-label">Egy futás: legfeljebb ennyi cikk, a legújabbak (alap: 1000)</div>
+          <div class="stepper"><button data-tg="db:-500">−</button><input type="number" id="tg-db" class="txt-input" min="1" max="500000" step="500" inputmode="numeric"><button data-tg="db:500">+</button><button class="big-btn2 tt-ok" data-tg-ok="db">✔ Alkalmaz</button></div>
+          <button class="big-btn" id="tg-indit">▶ Indítás</button>
+          <button class="big-btn danger" id="tg-stop" style="display:none">⏹ Leállítás</button>
+          <div class="box" id="tg-status">–</div>
+          <div class="box" id="tg-koltseg" style="font-size:12px">–</div>
+        </div>
+
+        <div class="section">
+          <h3>④ 📝 Tartalom, majd újra döntés</h3>
+          <div class="box" id="tg-kij-tart">–</div>
+          <div class="field-label">A tartalmat ez az AI írja (a modell és az ár a 📝 Tartalom fülön)</div>
+          <div class="seg" id="tg-kij-ai"><button data-ai="claude">Claude</button><button data-ai="openai">GPT</button><button data-ai="gemini">Gemini</button></div>
+          <div class="check-row"><input type="checkbox" id="tg-koteg"><label for="tg-koteg">📦 Kötegelt – fele ár, de órákig tarthat (csak Claude-dal); kikapcsolva ⚡ azonnal, élőben fogy</label></div>
+          <button class="big-btn" id="tg-kij-tartalom">📝 Tartalom, majd 🧭 újra döntés</button>
+          <div class="box" id="tg-lanc" style="display:none"></div>
+          <button class="big-btn2" id="tg-lanc-stop" style="display:none">✖ A lánc megszakítása</button>
+          <div class="field-label">📦 Kötegek</div>
+          <div class="box" id="tg-kotegek">–</div>
+          <button class="big-btn2" id="tg-koteg-ell">🔄 Kötegek ellenőrzése most</button>
+          <div class="info">A bizonytalanokhoz (3-as szint vagy alatta) és az olvasásra javasoltakhoz készít tartalmat (ha még nincs), a ③-ban választott körre; utána a ③ AI-jai a tartalom alapján újra döntenek. A lánc az app bezárása után is folytatódik: ha a köteg visszajött, a következő megnyitáskor magától indul az újra döntés.</div>
+        </div>
+
+        <div class="section">
+          <h3>⑤ ❓ Kérdések</h3>
           <div class="box" id="tg-kerdes-info">–</div>
           <div id="tg-kerdes"></div>
           <button class="big-btn2" id="tg-kerdes-btn">↻ Kérdések frissítése</button>
-          <div class="info">Ahol az AI-k bizonytalanok (a közös % a határ alatt, vagy nem értenek egyet), 2–3 mondatban megkérdezik, mi hiányzik a szabályaidból vagy a profilodból. A válaszod a cikk indoklása lesz – a következő profil és a hasonló döntések ebből tanulnak. Ha általános, ➕ Szabálynak.</div>
+          <div class="info">Ahol az AI nem tud dönteni, 2–3 mondatban megkérdezi, mi hiányzik a szabályaidból. Mind itt gyűlik – akkor válaszolsz, amikor időd engedi. A válasz a cikk indoklása lesz; ha általános, ➕ Szabálynak.</div>
+        </div>
+
+        <div class="section">
+          <h3>⑥ ➜ Jóváhagyás</h3>
+          <button class="big-btn" id="tg-jovahagy">🤖 Tovább az AI fülre – szintenként, 👁 szúrópróba-listával</button>
+        </div>
+
+        <details class="section tg-reszlet">
+          <summary><h3 style="display:inline">🕘 Legutóbbiak (napló)</h3></summary>
+          <div id="tg-naplo" class="tg-lista"></div>
+        </details>
+      </div>
+
+      <div class="set-page" data-page="aibe">
+        <div class="section">
+          <h3>🧠 AI-k és modellek</h3>
+          <div id="tg-aik"></div>
+          <button class="big-btn2" id="tg-modell-ment">✔ Modellek mentése</button>
+          <pre class="box" id="tg-profil-view" style="display:none;white-space:pre-wrap;font-size:12px;max-height:50vh;overflow:auto"></pre>
+          <div class="info">Soronként: a besorolás modellje (olcsó, gyors) és a profil modellje (erősebb, ritkán fut). A kulcsok és az árak a 📝 Tartalom fülön vannak. A döntő AI-kat a 🧭 Triage fül tetején kapcsolod be.</div>
         </div>
 
         <div class="section">
           <h3>📊 Profil</h3>
           <div class="box" id="tg-profil-info">–</div>
+          <button class="big-btn2" id="tg-profil">📊 Profil készítése</button>
           <div class="field-label">Melyik fájlok döntéseiből</div>
           <div class="check-row"><input type="checkbox" id="tg-forr-hr"><label for="tg-forr-hr">📰 hr.db</label></div>
           <div class="check-row"><input type="checkbox" id="tg-forr-hb"><label for="tg-forr-hb">🏹 hb.db</label></div>
@@ -1083,100 +1169,26 @@ body.light .mt-btn{background:#fff;border-color:var(--btn-border,rgba(0,0,0,0.22
         </div>
 
         <div class="section">
-          <h3>🤖 AI-javaslatok</h3>
-          <div class="field-label">Melyik fájlok cikkeire</div>
-          <div class="check-row"><input type="checkbox" id="tg-cel-hr"><label for="tg-cel-hr">📰 hr.db</label></div>
-          <div class="check-row"><input type="checkbox" id="tg-cel-hb"><label for="tg-cel-hb">🏹 hb.db</label></div>
-          <div class="check-row"><input type="checkbox" id="tg-cel-bm"><label for="tg-cel-bm">📚 bm.db</label></div>
-          <div class="check-row"><input type="checkbox" id="tg-csak-tart"><label for="tg-csak-tart">📝 Csak a tartalommal (összefoglalóval) rendelkező cikkekre</label></div>
-          <div class="check-row"><input type="checkbox" id="tg-veletlen"><label for="tg-veletlen">🎲 Véletlenszerűen kiválasztott cikkekre (különben a legújabbak)</label></div>
-          <div class="check-row"><input type="checkbox" id="tg-dontottek"><label for="tg-dontottek">📈 Utána a már eldöntött cikkeimre is (a pontosság méréséhez)</label></div>
-          <div class="field-label">Egy futás: <span id="tg-db-label">véletlenszerűen kiválasztott cikk</span> (alap: 1000)</div>
-          <div class="stepper"><button data-tg="db:-500">−</button><input type="number" id="tg-db" class="txt-input" min="1" max="500000" step="500" inputmode="numeric"><button data-tg="db:500">+</button><button class="big-btn2 tt-ok" data-tg-ok="db">✔ Alkalmaz</button></div>
-          <div class="field-label">Hasonló korábbi döntés cikkenként (alap: 8)</div>
+          <h3>🧭 Döntés – finomhangolás</h3>
+          <div class="field-label">Hasonló korábbi döntés cikkenként – 0 = kikapcsolva (alap: 0)</div>
           <div class="stepper"><button data-tg="hasonlo:-1">−</button><input type="number" id="tg-hasonlo" class="txt-input" min="0" max="20" step="1" inputmode="numeric"><button data-tg="hasonlo:1">+</button><button class="big-btn2 tt-ok" data-tg-ok="hasonlo">✔ Alkalmaz</button></div>
+          <div class="info">Ha több, mint 0: cikkenként ennyi, a címe alapján leginkább hasonló korábbi döntésedet is elküldi példának. Pontosabb lehet, de drágább.</div>
           <div class="field-label">❓ Kérdés, ha a közös szint ennyi vagy alatta (vagy ⚖️ különvélemény) (alap: 1)</div>
           <div class="stepper"><button data-tg="kerdesSzint:-1">−</button><input type="number" id="tg-khatar" class="txt-input" min="1" max="5" step="1" inputmode="numeric"><button data-tg="kerdesSzint:1">+</button><button class="big-btn2 tt-ok" data-tg-ok="kerdesSzint">✔ Alkalmaz</button></div>
-          <div class="field-label">❓ Legfeljebb ennyi kérdés futásonként (alap: 30)</div>
-          <div class="stepper"><button data-tg="kerdesMax:-10">−</button><input type="number" id="tg-kmax" class="txt-input" min="0" max="1000" step="10" inputmode="numeric"><button data-tg="kerdesMax:10">+</button><button class="big-btn2 tt-ok" data-tg-ok="kerdesMax">✔ Alkalmaz</button></div>
-        </div>
-
-        <div class="section">
-          <h3>🧠 AI-k és modellek</h3>
-          <div id="tg-aik"></div>
-          <button class="big-btn2" id="tg-modell-ment">✔ Modellek mentése</button>
-          <pre class="box" id="tg-profil-view" style="display:none;white-space:pre-wrap;font-size:12px;max-height:50vh;overflow:auto"></pre>
-          <div class="info">Soronként: a besorolás modellje (olcsó, gyors) és a profil modellje (erősebb, ritkán fut). Ha egy AI sokszor eltér a másik kettőtől (📈), itt kikapcsolhatod.</div>
-        </div>
-
-        <div class="section">
-          <h3>🧩 Saját szabályaim</h3>
           <div class="check-row"><input type="checkbox" id="tg-auto-indok"><label for="tg-auto-indok">Döntéskor a szabály indoka kerüljön a cikkhez, ha nem írok sajátot</label></div>
-          <div class="box" id="tg-pelda-info" style="display:none"></div>
-          <div id="tg-szab-lista" class="tg-lista"></div>
-          <div class="tt-row"><button class="big-btn2" id="tg-szab-uj">➕ Új szabály</button><button class="big-btn2" id="tg-szab-szoveg">📝 Szövegként</button></div>
-          <div id="tg-szab-edit" class="tg-edit" style="display:none">
-            <div class="field-label">Név</div>
-            <input type="text" id="tg-sz-nev" class="txt-input" placeholder="pl. Tudomány">
-            <div class="field-label">Csoport</div>
-            <div class="seg" id="tg-sz-csop"><button data-cs="kell">✅ kell</button><button data-cs="fugg">⚖️ attól függ</button><button data-cs="nem">🗑 nem kell</button></div>
-            <div class="field-label">Kulcsszavak (vesszővel)</div>
-            <textarea id="tg-sz-kulcs" class="txt-input" rows="2" placeholder="tudomány, kutatás, felfedezés"></textarea>
-            <div class="field-label">🔎 Kivétel-szavak (vesszővel) – ezekkel a szavakkal az AI-hoz megy, nélkülük a 🗑 tömeges törlés törölheti</div>
-            <textarea id="tg-sz-kiv" class="txt-input" rows="2" placeholder="baleset, sérülés, kórház, meghalt, betegség, dopping"></textarea>
-            <div class="field-label">Indoklás (egy mondat)</div>
-            <textarea id="tg-sz-indok" class="txt-input" rows="2"></textarea>
-            <div class="field-label">Mikor kell (főleg az „attól függ”-nél)</div>
-            <textarea id="tg-sz-igen" class="txt-input" rows="2"></textarea>
-            <div class="field-label">Mikor nem kell</div>
-            <textarea id="tg-sz-nem" class="txt-input" rows="2"></textarea>
-            <div class="field-label">Példák – soronként: <span class="mono">+ Cím | webcím</span> (kell) vagy <span class="mono">- Cím | webcím</span> (nem kell)</div>
-            <textarea id="tg-sz-peldak" class="txt-input mono" rows="3"></textarea>
-            <div class="tt-row"><button class="big-btn2" id="tg-sz-ment">💾 Mentés</button><button class="big-btn2" id="tg-sz-megse">Mégse</button></div>
-            <button class="big-btn danger" id="tg-sz-torol">🗑 Szabály törlése</button>
-          </div>
+        </div>
+
+        <div class="section">
+          <h3>📝 Szabályok szövegként</h3>
+          <button class="big-btn2" id="tg-szab-szoveg">📝 Szabályok szövegként</button>
           <div id="tg-szab-raw" style="display:none">
             <textarea id="tg-raw" class="txt-input mono" rows="14" spellcheck="false"></textarea>
             <button class="big-btn2" id="tg-raw-ment">💾 Szöveg mentése</button>
           </div>
-          <div class="info">A fájl: Cikkek/Triage/szabalyaim.txt – a laptopon bármilyen szövegszerkesztővel is szerkeszthető. A kártyán 🧩 jelzi az illő szabályt; a 📌 gombbal a cikk egy szabály példája lesz. A kulcsszavakat a címben, a címkékben, a rovatban és (v1.16) a webcímben keresi, ékezettől függetlenül.</div>
-          <div class="field-label" style="margin-top:12px">🧩 A kijelölt szabályokra (a négyzettel jelöld ki)</div>
-          <div class="box" id="tg-kij-info">–</div>
-          <button class="big-btn2" id="tg-kij-mutat">👁 Megnézem a főoldalon</button>
-          <button class="big-btn" id="tg-kij-triage">🧭 Triage a kijelöltekre (a cím alapján)</button>
-          <div class="box" id="tg-kij-futas" style="font-size:13px">–</div>
-          <button class="big-btn2" id="tg-kij-masodik" style="display:none">🪜 2. kör: a bizonytalanok → GPT + Gemini</button>
-          <button class="big-btn danger" id="tg-kij-torol">🗑 Tömeges törlés (kivétel-szó nélküliek)</button>
-          <div id="tg-kij-minta" class="tg-kartya" style="display:none"></div>
-          <div class="field-label">📝 Tartalom az olvasásra javasoltakhoz és a bizonytalanokhoz – ezzel az AI-val:</div>
-          <div class="seg" id="tg-kij-ai"><button data-ai="koteg">📦 Claude kötegelt</button><button data-ai="claude">Claude</button><button data-ai="openai">GPT</button><button data-ai="gemini">Gemini</button></div>
-          <div class="box" id="tg-kij-tart">–</div>
-          <button class="big-btn2" id="tg-kij-tartalom">📝 Tartalom, majd 🧭 Triage</button>
-          <div class="box" id="tg-lanc" style="display:none"></div>
-          <button class="big-btn2" id="tg-lanc-stop" style="display:none">✖ A lánc megszakítása</button>
-          <div class="info">A modell és az ár a 📝 Tartalom fülön választott (AI-nként megjegyezve); a kötegelt mód csak Claude-dal megy – olcsóbb, de órákig tarthat. A lánc az app bezárása után is folytatódik: ha a köteg visszajött, a következő megnyitáskor magától indul a 🧭. A 🧭 csak javasol – a jóváhagyás az 🤖 AI fülön marad. A 🗑 tömeges törlés csak a kivétel-szavas szabályok kivétel-szó nélküli cikkeit törli (a védetteket, a tartalommal rendelkezőket, az „olvasni” javaslatúakat és a más szabállyal védetteket soha), minta és megerősítés után, biztonsági mentéssel, a naplóba.</div>
-        </div>
-
-        <div class="section">
-          <h3>🗒 Megjegyzés a törölt cikkekhez</h3>
-          <div class="box" id="tg-megj-info">–</div>
-          <div class="field-label">Legfeljebb ennyi futásonként (alap: 200)</div>
-          <div class="stepper"><button data-tg="megjMax:-100">−</button><input type="number" id="tg-megjmax" class="txt-input" min="1" max="100000" step="100" inputmode="numeric"><button data-tg="megjMax:100">+</button><button class="big-btn2 tt-ok" data-tg-ok="megjMax">✔ Alkalmaz</button></div>
-          <div class="info">Ahol egy törölt cikkhez sem te, sem az AI nem írt indoklást, de volt tartalma: az AI egy mondatban leírja, miről szólt és miért nem kellett (a Claude, ha be van kapcsolva – ez a legolcsóbb). A tartalom utána törlődik a naplóból.</div>
-        </div>
-
-        <div class="section">
-          <h3>📈 Pontosság</h3>
-          <div class="box" id="tg-pontos">Koppints a gombra.</div>
-          <button class="big-btn2" id="tg-pontos-btn">📈 Számolás</button>
-          <div class="info">„Egyezik veled”: a már eldöntött cikkeidnél az AI javaslata hány %-ban egyezett a döntéseddel. „Eltér a másik kettőtől”: ahol a két másik AI egyetértett, ez hányszor mondott mást.</div>
-        </div>
-
-        <div class="section">
-          <h3>🕘 Legutóbbiak</h3>
-          <div id="tg-naplo" class="tg-lista"></div>
+          <div class="info">A fájl: Cikkek/Triage/szabalyaim.txt – a laptopon bármilyen szövegszerkesztővel is szerkeszthető, vagy bemásolhatod Claude-nak átnézésre.</div>
         </div>
       </div>
+
       <div class="set-page" data-page="look">
         <div class="section">
           <h3>🛡 Véletlen dupla érintés ellen</h3>

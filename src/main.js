@@ -659,7 +659,7 @@ function refreshTab(tab) {
   else if (tab === 'del') { refreshDeletableCount(); refreshFixCount(); }
   else if (tab === 'naplo') naploTab.refresh();
   else if (tab === 'csere') { /* v1.8: csak az összevonás maradt – nincs mit frissíteni */ }
-  else if (tab === 'triage') triageTab.refresh();
+  else if (tab === 'triage' || tab === 'aibe') triageTab.refresh();
   else if (tab === 'gyujtes') gyujtoTab.refresh();
   else if (tab === 'tartalom') tartalomTab.refresh();
 }
@@ -1951,7 +1951,7 @@ const modellLista = createModellLista({ $, NATIVE, toast, esc, errText, lsGet, l
 const triageTab = createTriageTab({
   $, NATIVE, toast, fmt, esc, errText, lsGet, lsSet, getPath, q, run, modellValaszto: modellLista.valaszt,
   isDbOpen: db => (db === 'naplo' ? naplo.isOpen() : !!(DBS[db] && DBS[db].open)), dbFile: db => DB_FILES[db] || db,
-  isTabVisible: () => $('settings-modal-overlay').classList.contains('show') && setTabs.current() === 'triage',
+  isTabVisible: () => $('settings-modal-overlay').classList.contains('show') && ['triage', 'aibe'].includes(setTabs.current()),
   openTab: tab => { showSettings().then(() => setTabs.show(tab)); },
   // a szabályok vagy a döntések változtak: a látott kártya és a számok frissülnek
   onValtozas: csakKartya => { if (currentRec()) renderCard(); if (!csakKartya) scheduleStats(0); },

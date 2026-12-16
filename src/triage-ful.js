@@ -113,9 +113,8 @@ export function createTriageTab(env) {
   let szamok = null;             // v1.16: szabályonként [eldöntetlen, vár javaslatra]
   let tartJelolt = null;         // v1.16: a 📝 lista: [{ cel, ids }]
   let tartKulcs = null;          // a legutóbbi számolás kijelölése (ugyanarra nem számol újra)
-  let lepcsoDb = 0;              // v1.17: 🪜 a 2. körre váró cikkek
-  let torles = null;             // v1.17: 🗑 a tömeges törlés állapota (szöveg), amíg fut
-  let torMinta = null;           // v1.17: { ids: {hr: [...]}, n } – a minta után ezt törli
+  let kotegek = [];              // v1.20: 📦 a kötegek (a 📝 Tartalom szolgáltatás listája)
+  let kotegEll = 0;
   let kerdesek = [];             // a nyitott kérdések
   let kIdx = 0;
   const nincsNativ = () => typeof NATIVE.triageAllapot !== 'function';
@@ -172,6 +171,12 @@ export function createTriageTab(env) {
   // ── állapot ──────────────────────────────────────────────────────────────────────────────────
   const FELADAT = { profil: '📊 Profilkészítés', javaslat: '🤖 AI-javaslatok', megjegyzes: '🗒 Megjegyzések', szabaly: '🧩 AI-javaslatok a kijelölt szabályokra',
     masodik: '🪜 2. kör: a bizonytalanok a többi AI-nak' };
+  // v1.20: egyszeri átállás – a hasonló döntések és a szabály-indok alapból ki
+  if (lsGet('ck_v120_alap', '') !== '1') {
+    lsSet('ck_v120_alap', '1'); lsSet('ck_tg_auto_indok', '0');
+    if (lsGet('ck_tg_tart_ai', '') === 'koteg') { lsSet('ck_tg_tart_ai', 'claude'); lsSet('ck_tg_koteg', '1'); }
+    setTimeout(() => { beallit({ hasonlo: 0 }); }, 0);
+  }
   function paintFutas() {
     const box = $('tg-status');
     if (nincsNativ()) { box.className = 'box no'; box.textContent = 'A Triage-hoz az új (v1.8) APK kell.'; return; }
@@ -187,11 +192,10 @@ export function createTriageTab(env) {
       box.className = 'box' + (u && u.hiba ? ' no' : '');
       box.innerHTML = '⏹ Nem fut' + (u ? `<br>Legutóbb (${esc(mikor(u.kezdet))}): ${esc(FELADAT[u.feladat] || u.feladat)} · ${esc(u.ok || '')} · ${dollar(u.mikro)} · ${esc(tartam(u.ms || 0))}` : '');
     }
-    for (const id of ['tg-profil', 'tg-javaslat', 'tg-megj']) { $(id).style.display = a.fut ? 'none' : ''; $(id).disabled = nincsNativ(); }
-    $('tg-masodik').disabled = !!a.fut || !lepcsoDb; $('tg-kij-masodik').disabled = !!a.fut || !lepcsoDb;
-    paintKijFutas();
+    for (const id of ['tg-profil', 'tg-indit']) { $(id).style.display = a.fut ? 'none' : ''; $(id).disabled = nincsNativ(); }
     $('tg-stop').style.display = a.fut ? '' : 'none';
-    $('tg-koltseg').innerHTML = `Összesen: <b>${dollar(a.osszMikro)}</b> (profil, javaslat, megjegyzés)`;
+    $('tg-koltseg').innerHTML = `A Triage eddig összesen: <b>${dollar(a.osszMikro)}</b>`;
+    paintKij();
   }
   function paintNaplo() {
     let l = []; try { l = JSON.parse((all && all.naplo) || '[]'); } catch { /* nincs */ }
@@ -202,30 +206,34 @@ export function createTriageTab(env) {
 
   // ── beállítások ──────────────────────────────────────────────────────────────────────────────
   const JELOLOK = { 'tg-forr-hr': 'forr_hr', 'tg-forr-hb': 'forr_hb', 'tg-forr-bm': 'forr_bm', 'tg-forr-naplo': 'forr_naplo',
-    'tg-d-indok': 'd_indok', 'tg-d-nelkul': 'd_nelkul', 'tg-d-aiok': 'd_aiok', 'tg-cel-hr': 'cel_hr', 'tg-cel-hb': 'cel_hb', 'tg-cel-bm': 'cel_bm',
-    'tg-csak-tart': 'csakTartalom', 'tg-veletlen': 'veletlen', 'tg-dontottek': 'dontottekIs', 'tg-lepcsos': 'lepcsos' };
+    'tg-d-indok': 'd_indok', 'tg-d-nelkul': 'd_nelkul', 'tg-d-aiok': 'd_aiok', 'tg-cel-hr': 'cel_hr', 'tg-cel-hb': 'cel_hb', 'tg-cel-bm': 'cel_bm' };
   const LEPTETO = { adag: ['tg-adag', 100, 50000, 'Adag mérete'], db: ['tg-db', 1, 500000, 'Cikkek száma'], hasonlo: ['tg-hasonlo', 0, 20, 'Hasonló döntések'],
-    kerdesSzint: ['tg-khatar', 1, 5, '❓ Kérdés-határ (szint)'], kerdesMax: ['tg-kmax', 0, 1000, 'Kérdések futásonként'], megjMax: ['tg-megjmax', 1, 100000, 'Megjegyzések futásonként'],
-    lepcsoSzint: ['tg-lhatar', 1, 5, '🪜 Lépcsős határ (szint)'] };
+    kerdesSzint: ['tg-khatar', 1, 5, '❓ Kérdés-határ (szint)'] };
   function paintBeall() {
     const a = all || {};
     for (const [id, k] of Object.entries(JELOLOK)) $(id).checked = !!a[k];
     for (const [k, [id]] of Object.entries(LEPTETO)) if (a[k] != null) $(id).value = a[k];
-    $('tg-db-label').textContent = a.veletlen ? 'véletlenszerűen kiválasztott cikk' : 'a legújabb cikkek közül';
-    $('tg-lepcso-be').style.display = a.lepcsos ? '' : 'none';
     $('tg-auto-indok').checked = autoIndokBe();
     const aik = a.aik || {};
+    // v1.20: a döntő AI-k kapcsolói a 🧭 fül tetején
+    for (const ai of AI) {
+      const x = aik[ai] || {};
+      $('tg-dai-' + ai).checked = x.be !== false && !!x.kulcs;
+      $('tg-dai-' + ai).disabled = !x.kulcs;
+      $(`tg-dai-${ai}-l`).innerHTML = `<b>${AI_NEV[ai]}</b> ${x.kulcs ? `<span class="tg-szam">${esc(x.m || '')}</span>` : '<span class="gy-err">✘ nincs kulcs (📝 Tartalom fül)</span>'}`;
+    }
+    document.querySelectorAll('#tg-mire button').forEach(b => b.classList.toggle('on', b.dataset.mire === mire()));
     $('tg-aik').innerHTML = AI.map(ai => {
       const x = aik[ai] || {};
-      return `<div class="tg-ai"><div class="check-row" style="border-bottom:none"><input type="checkbox" id="tg-ai-${ai}"${x.be !== false ? ' checked' : ''}>` +
-        `<label for="tg-ai-${ai}"><b>${AI_NEV[ai]}</b> ${x.kulcs ? '🔑' : '<span class="gy-err">✘ nincs kulcs (📝 Tartalom fül)</span>'}</label>` +
+      return `<div class="tg-ai"><div class="check-row" style="border-bottom:none">` +
+        `<span><b>${AI_NEV[ai]}</b> ${x.kulcs ? '🔑' : '<span class="gy-err">✘ nincs kulcs (📝 Tartalom fül)</span>'}${x.be !== false && x.kulcs ? ' · dönt' : ''}</span>` +
         `${x.kulcs ? `<button class="tg-mini" data-lek="${ai}" style="margin-left:auto">🔄 Modellek</button>` : ''}</div>` +
         `<div class="tt-row"><input type="text" class="txt-input mono" id="tg-m-${ai}" value="${esc(x.m || '')}" placeholder="besorolás" autocapitalize="off" spellcheck="false">` +
         `<input type="text" class="txt-input mono" id="tg-pm-${ai}" value="${esc(x.pm || '')}" placeholder="profil" autocapitalize="off" spellcheck="false"></div>` +
         `<div class="info" style="margin-top:2px">${x.profil ? `📊 profil: ${esc(mikor(x.profilIdo))} · ${fmt(x.profilDb || 0)} döntésből <button class="tg-mini" data-profil="${ai}">👁 megnéz</button>` : '📊 még nincs profil'}</div></div>`;
     }).join('');
-    for (const ai of AI) $('tg-ai-' + ai).onchange = async () => { await beallit({ ['ai_' + ai]: $('tg-ai-' + ai).checked }); toast(`${AI_NEV[ai]}: ${$('tg-ai-' + ai).checked ? 'be' : 'ki'}`, 1500); };
   }
+  for (const ai of AI) $('tg-dai-' + ai).onchange = async () => { await beallit({ ['ai_' + ai]: $('tg-dai-' + ai).checked }); paintBeall(); toast(`🤖 ${AI_NEV[ai]}: ${$('tg-dai-' + ai).checked ? 'dönt' : 'nem dönt'}`, 1500); };
 
   async function paintSzamok() {
     // a profil óta hozott új döntések, a nyitott kérdések, a megjegyzésre várók
@@ -238,16 +246,12 @@ export function createTriageTab(env) {
     $('tg-profil-info').innerHTML = a.profilKeszult
       ? `Legutóbbi profil: <b>${esc(mikor(a.profilKeszult))}</b> · ${fmt(a.profilDontesek || 0)} döntésből` + (kul >= 500 ? `<br>💡 Azóta kb. ${fmt(kul)} új döntésed van – érdemes új profilt készíteni.` : '')
       : 'Még nincs profil – előbb ezt készítsd el.';
-    try {
-      const n = env.isDbOpen('naplo') ? Number((await env.q('naplo', 'SELECT COUNT(*) FROM naplo WHERE megj_kell = 1'))[0][0]) || 0 : null;
-      $('tg-megj-info').textContent = n == null ? 'A napló nincs megnyitva.' : n ? `${fmt(n)} törölt cikk vár megjegyzésre.` : 'Nincs megjegyzésre váró cikk.';
-    } catch { $('tg-megj-info').textContent = '–'; }
   }
 
   // ── ❓ kérdések ──────────────────────────────────────────────────────────────────────────────
   const KERDES_SQL = "SELECT id, COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(url, ''), COALESCE(note, ''), COALESCE(ai_detail, ''), " +
     "COALESCE(ai_decision, ''), ai_score, COALESCE(NULLIF(domain, ''), source, ''), COALESCE(category, ''), COALESCE(NULLIF(TRIM(custom_tags), ''), tags, '') " +
-    "FROM bookmarks WHERE COALESCE(decision, '') = '' AND COALESCE(ai_detail, '') LIKE '%\"kerdes\":1%' ORDER BY ai_score LIMIT 200";
+    "FROM bookmarks WHERE COALESCE(decision, '') = '' AND COALESCE(ai_detail, '') LIKE '%\"kerdes\":1%' ORDER BY ai_score LIMIT 5000";   // v1.20: mind
   async function kerdesBetolt() {
     kerdesek = [];
     for (const db of ['hr', 'hb', 'bm']) {
@@ -319,7 +323,7 @@ export function createTriageTab(env) {
     paintKij();
   }
   /** v1.17: [eldöntetlen, AI-ra vár, törölhető] */
-  const szamSor = x => `${fmt(x[0])} eldöntetlen · 🤖 ${fmt(x[1])} AI-ra vár` + (x[2] ? ` · 🗑 ${fmt(x[2])} törölhető` : '');
+  const szamSor = x => `${fmt(x[0])} eldöntetlen · 🤖 ${fmt(x[1])} AI-ra vár` + (x[2] ? ` · 📋 ${fmt(x[2])} szabály-javaslatra vár` : '');
   function szerkeszt(i, s) {
     szerk = i;
     const x = s || szab[i];
@@ -382,31 +386,8 @@ export function createTriageTab(env) {
       if (env.onValtozas) env.onValtozas();
     } catch (e) { toast('❌ ' + errText(e), 4000); }
   };
-  const autoIndokBe = () => lsGet('ck_tg_auto_indok', '1') === '1';
+  const autoIndokBe = () => lsGet('ck_tg_auto_indok', '0') === '1';
   $('tg-auto-indok').onchange = () => { lsSet('ck_tg_auto_indok', $('tg-auto-indok').checked ? '1' : '0'); toast($('tg-auto-indok').checked ? '🧩 A szabály indoka a cikkhez kerül' : '🧩 Kikapcsolva', 2000); };
-
-  // ── 📈 pontosság és eltérés ──────────────────────────────────────────────────────────────────
-  async function paintPontossag() {
-    const box = $('tg-pontos');
-    box.textContent = 'Számolás…';
-    const st = Object.fromEntries(AI.map(a => [a, { n: 0, ok: 0, elt: 0, h: 0 }]));
-    try {
-      for (const db of ['hr', 'hb', 'bm']) {
-        if (!env.isDbOpen(db)) continue;
-        for (const [dec, by, det0] of await env.q(db, "SELECT COALESCE(decision, ''), COALESCE(decided_by, ''), ai_detail FROM bookmarks WHERE COALESCE(ai_detail, '') LIKE '{%' ORDER BY id DESC LIMIT 30000")) {
-          let det; try { det = JSON.parse(det0); } catch { continue; }
-          const v = Object.fromEntries(AI.filter(a => det[a] && normD(det[a].d)).map(a => [a, normD(det[a].d)]));
-          if (dec && (by === 'en' || by === '')) for (const [a, d] of Object.entries(v)) { st[a].n++; if (d === (dec === 'torolni' ? 'torolni' : 'olvasni')) st[a].ok++; }
-          const ks = Object.keys(v);
-          if (ks.length === 3) for (const a of ks) { st[a].h++; const mas = ks.filter(x => x !== a); if (v[mas[0]] === v[mas[1]] && v[a] !== v[mas[0]]) st[a].elt++; }
-        }
-      }
-      const pct = (a, b) => (b ? Math.round(a * 100 / b) + '%' : '–');
-      box.innerHTML = '<table class="tg-tabla"><tr><th>AI</th><th>Egyezik veled</th><th>Eltér a másik kettőtől</th></tr>' +
-        AI.map(a => `<tr><td>${AI_NEV[a]}</td><td><b>${pct(st[a].ok, st[a].n)}</b> <small>(${fmt(st[a].n)})</small></td><td>${pct(st[a].elt, st[a].h)} <small>(${fmt(st[a].h)})</small></td></tr>`).join('') +
-        '</table>';
-    } catch (e) { box.textContent = '❌ ' + errText(e); }
-  }
 
   // ── gombok ───────────────────────────────────────────────────────────────────────────────────
   async function indit(feladat) {
@@ -421,10 +402,14 @@ export function createTriageTab(env) {
     } catch (e) { toast('⚠️ ' + errText(e), 4500); }
   }
   $('tg-profil').onclick = () => indit('profil');
-  $('tg-javaslat').onclick = () => indit('javaslat');
-  $('tg-megj').onclick = () => indit('megjegyzes');
-  $('tg-masodik').onclick = () => indit('masodik');
-  $('tg-kij-masodik').onclick = () => indit('masodik');
+  // v1.20 ③: egy indítógomb – mire fusson: a kijelölt szabályokra vagy minden eldöntetlenre
+  const mire = () => (lsGet('ck_tg_mire', 'szabaly') === 'minden' ? 'minden' : 'szabaly');
+  $('tg-mire').addEventListener('click', ev => { const b = ev.target.closest('[data-mire]'); if (!b) return; lsSet('ck_tg_mire', b.dataset.mire); tartKulcs = null; paintBeall(); paintKij(); });
+  $('tg-indit').onclick = () => {
+    if (mire() === 'szabaly' && !kijelolt().length) { toast('Jelölj ki legalább egy szabályt (①), vagy válaszd: 🌐 Minden eldöntetlenre', 3500); return; }
+    indit(mire() === 'minden' ? 'javaslat' : 'szabaly');
+  };
+  $('tg-jovahagy').onclick = () => env.openTab('ai');
   $('tg-stop').onclick = async () => { try { await NATIVE.triageLeallit(); toast('⏹ Leáll a folyamatban lévő kérés után', 2500); } catch (e) { toast('⚠️ ' + errText(e), 3000); } };
   for (const [id, k] of Object.entries(JELOLOK)) $(id).onchange = async () => { await beallit({ [k]: $(id).checked }); paintBeall(); };
   document.querySelectorAll('[data-tg]').forEach(btn => btn.addEventListener('click', () => {
@@ -459,14 +444,14 @@ export function createTriageTab(env) {
       view.scrollIntoView({ block: 'nearest' });
     } catch (e) { toast('❌ ' + errText(e), 3000); }
   });
-  $('tg-pontos-btn').onclick = paintPontossag;
   $('tg-kerdes-btn').onclick = kerdesBetolt;
 
   // ── v1.16: 🧩 a kijelölt szabályokra – 👁 megnézem, 🧭 Triage, 📝 tartalom majd Triage ─────────────────────
   const kijelolt = () => String((all && all.szabalySzuro) || '').split('\n').filter(n => n && szab.some(s => s.nev === n));
   const celok = () => ['hr', 'hb', 'bm'].filter(c => all && all['cel_' + c] && env.isDbOpen(c));
   const kijKulcs = () => [...new Set(szab.filter(s => kijelolt().includes(s.nev)).flatMap(s => s.kulcsszavak.map(k => k.trim()).filter(Boolean)))];
-  const tartAi = () => lsGet('ck_tg_tart_ai', 'koteg');
+  const tartAi = () => { const x = lsGet('ck_tg_tart_ai', 'claude'); return AI.includes(x) ? x : 'claude'; };
+  const kotegBe = () => lsGet('ck_tg_koteg', '1') === '1' && tartAi() === 'claude';
 
   async function szabalySzamol() {
     szamok = null;
@@ -483,14 +468,16 @@ export function createTriageTab(env) {
       params: mintak.flatMap(m => cols.map(() => m)), needle: kulcsok[0], needles: kulcsok, fold: true, word: false, shuffle: false });
     return String((r && r.csv) || '').split(',').filter(Boolean).map(Number);
   }
-  /** A 📝 jelöltjei: eldöntetlen, nincs tartalma, a tartalomírás még nem próbálta, és a javaslat „olvasni” vagy bizonytalan. */
+  /** A 📝 jelöltjei: eldöntetlen, nincs tartalma, a tartalomírás még nem próbálta, és a javaslat „olvasni” vagy bizonytalan (≤ 3. szint). */
   async function tartalomJeloltek() {
-    const kulcs = kijKulcs(), hatar = env.aiLimit ? env.aiLimit() : 70, out = [];
+    const kulcs = kijKulcs(), out = [];
     for (const c of celok()) {
       const tf = c === 'hr' ? "COALESCE(ai_status, '') = ''" : "COALESCE(ai_status, '') NOT LIKE 'HIBA%' AND COALESCE(ai_status, '') NOT LIKE 'KÖTEG%'";
       const felt = `COALESCE(decision, '') = '' AND COALESCE(url, '') <> '' AND TRIM(COALESCE(note, '')) = '' AND ${tf}`
-        + ` AND (ai_decision = 'olvasni' OR (COALESCE(ai_decision, '') <> '' AND COALESCE(ai_score, 0) < ${Number(hatar) || 70}))`;
-      const ids = await illoIdk(c, kulcs, felt);
+        + ` AND (ai_decision = 'olvasni' OR (COALESCE(ai_decision, '') <> '' AND COALESCE(ai_score, 0) < 80))`;
+      const ids = mire() === 'minden'
+        ? (await env.q(c, `SELECT id FROM bookmarks WHERE ${felt}`)).map(r => Number(r[0]))
+        : await illoIdk(c, kulcs, felt);
       if (ids.length) out.push({ cel: c, ids });
     }
     return out;
@@ -499,25 +486,33 @@ export function createTriageTab(env) {
     const box = $('tg-kij-info'); if (!box) return;
     const k = kijelolt();
     document.querySelectorAll('#tg-kij-ai button').forEach(b => b.classList.toggle('on', b.dataset.ai === tartAi()));
+    $('tg-koteg').checked = kotegBe(); $('tg-koteg').disabled = tartAi() !== 'claude';
     const fut = !!(all && all.fut);
-    ['tg-kij-mutat', 'tg-kij-triage', 'tg-kij-tartalom'].forEach(id => { $(id).disabled = !k.length || fut; });
-    const torN = k.reduce((a, x) => a + (szamok && szamok[x] ? (szamok[x][2] || 0) : 0), 0);
+    $('tg-kij-mutat').disabled = !k.length;
+    // ② szabály-javaslat
+    const sjN = k.reduce((a, x) => a + (szamok && szamok[x] ? (szamok[x][2] || 0) : 0), 0);
     const vanKiv = szab.some(s => k.includes(s.nev) && (s.kivetelek || []).length);
-    $('tg-kij-torol').disabled = !vanKiv || fut || !!torles || (szamok != null && !torN);
-    $('tg-kij-torol').textContent = !vanKiv ? '🗑 Tömeges törlés (a kijelölt szabálynak nincs kivétel-szava)' : `🗑 Tömeges törlés – kivétel-szó nélküliek${szamok ? ` (${fmt(torN)})` : ''}`;
-    if (!k.length) { box.innerHTML = 'Jelölj ki egy vagy több szabályt a négyzettel (fent).'; $('tg-kij-tart').textContent = '–'; paintLanc(); return; }
-    const n = k.reduce((a, x) => a + (szamok && szamok[x] ? szamok[x][1] : 0), 0);
-    box.innerHTML = `Kijelölve: <b>${k.map(esc).join(', ')}</b>${szamok ? ` · <b>${fmt(n)}</b> cikk vár javaslatra` : ''} (${celok().map(c => env.dbFile(c)).join(', ') || 'nincs cél-fájl'})`
-      + `<br><small>Egy futás legfeljebb ${fmt((all && all.db) || 1000)} cikk (fent: „Egy futás”) – a 3 AI a cím alapján javasol, tartalom nélkül is.</small>`;
-    const kulcs = k.join('|') + '#' + celok().join(',') + '#' + tartAi();
-    if (kulcs === tartKulcs && tartJelolt) { paintLanc(); return; }       // ugyanaz a kijelölés: nem számol újra
+    $('tg-sjav').disabled = !vanKiv || fut || (szamok != null && !sjN);
+    $('tg-sjav-info').innerHTML = !k.length ? 'Jelölj ki egy szabályt (①).'
+      : !vanKiv ? 'A kijelölt szabálynak nincs kivétel-szava – ✏️ szerkesztéssel adhatsz hozzá.'
+        : szamok ? `<b>${fmt(sjN)}</b> kivétel-szó nélküli cikk kaphat „törölni” javaslatot` : '⏳ számolás…';
+    $('tg-sjav').textContent = `📋 „Törölni” javaslat a kivétel-szó nélkülieknek${szamok && vanKiv ? ` (${fmt(sjN)})` : ''}`;
+    if (!k.length) box.innerHTML = 'Jelölj ki egy vagy több szabályt a négyzettel.';
+    else {
+      const n = k.reduce((a, x) => a + (szamok && szamok[x] ? szamok[x][1] : 0), 0);
+      box.innerHTML = `Kijelölve: <b>${k.map(esc).join(', ')}</b>${szamok ? ` · <b>${fmt(n)}</b> cikk vár AI-döntésre` : ''} (${celok().map(c => env.dbFile(c)).join(', ') || 'nincs fájl kijelölve fent'})`;
+    }
+    // ④ tartalom
+    const kulcs = (mire() === 'minden' ? '*' : k.join('|')) + '#' + celok().join(',');
+    if (mire() === 'szabaly' && !k.length) { $('tg-kij-tart').textContent = 'Jelölj ki egy szabályt (①), vagy a ③-ban válaszd: 🌐 Minden eldöntetlenre.'; $('tg-kij-tartalom').disabled = true; paintLanc(); return; }
+    if (kulcs === tartKulcs && tartJelolt) { $('tg-kij-tartalom').disabled = fut || !tartJelolt.some(x => x.ids.length); paintLanc(); return; }
     tartKulcs = kulcs;
     $('tg-kij-tart').textContent = '⏳ számolás…';
     try {
       tartJelolt = await tartalomJeloltek();
       const m = tartJelolt.reduce((a, x) => a + x.ids.length, 0);
-      $('tg-kij-tart').innerHTML = m ? `<b>${fmt(m)}</b> cikk vár tartalomra (olvasásra javasolt vagy bizonytalan, még nincs összefoglalója)` + (tartJelolt.length > 1 ? ': ' + tartJelolt.map(x => `${env.dbFile(x.cel)} ${fmt(x.ids.length)}`).join(', ') : '')
-        : 'Nincs olyan cikk, amihez tartalom kellene – előbb a 🧭 Triage javasoljon.';
+      $('tg-kij-tart').innerHTML = m ? `<b>${fmt(m)}</b> cikk vár tartalomra (${mire() === 'minden' ? 'minden eldöntetlen' : 'a kijelölt szabályok'}: bizonytalan vagy olvasásra javasolt, még nincs összefoglalója)` + (tartJelolt.length > 1 ? ': ' + tartJelolt.map(x => `${env.dbFile(x.cel)} ${fmt(x.ids.length)}`).join(', ') : '')
+        : 'Nincs olyan cikk, amihez tartalom kellene – előbb a ③ döntsön.';
       $('tg-kij-tartalom').disabled = !m || fut;
     } catch (e) { $('tg-kij-tart').textContent = '❌ ' + errText(e); }
     paintLanc();
@@ -530,12 +525,26 @@ export function createTriageTab(env) {
     paintKij();
   });
   $('tg-kij-ai').addEventListener('click', ev => { const b = ev.target.closest('[data-ai]'); if (!b) return; lsSet('ck_tg_tart_ai', b.dataset.ai); paintKij(); });
+  $('tg-koteg').onchange = () => { lsSet('ck_tg_koteg', $('tg-koteg').checked ? '1' : '0'); paintKij(); };
   $('tg-kij-mutat').onclick = () => {
     const c = celok(); if (!c.length) { toast('Nincs kijelölt cél-fájl a javaslatokhoz (fent: „Melyik fájlok cikkeire”)'); return; }
     const kulcs = kijKulcs(); if (!kulcs.length) { toast('A kijelölt szabályoknak nincs kulcsszava'); return; }
     env.szabalyMutat(c.includes(env.act ? env.act() : 'hr') ? (env.act ? env.act() : 'hr') : c[0], kulcs, kijelolt().join(', '));
   };
-  $('tg-kij-triage').onclick = () => indit('szabaly');
+  // ② 📋 szabály-javaslat (AI nélkül)
+  $('tg-sjav').onclick = async () => {
+    if (typeof NATIVE.triageSzabalyJavaslat !== 'function') { toast('Ehhez az új (v1.20) APK kell', 3000); return; }
+    const k = kijelolt().join(', ');
+    if (!confirm(`A(z) ${k} szabály kivétel-szó nélküli cikkei „🗑 törölni · 5 – Egyértelmű” javaslatot kapnak.\n\nNem töröl semmit: a jóváhagyás az 🤖 AI fülön, a 👁 szúrópróba-listával a tiéd.`)) return;
+    $('tg-sjav').disabled = true; $('tg-sjav-info').textContent = '⏳ javaslatok írása…';
+    try {
+      const r = await NATIVE.triageSzabalyJavaslat();
+      toast(`📋 ${fmt((r && r.db) || 0)} cikk kapott „törölni” javaslatot – jóváhagyás: ⑥ / 🤖 AI fül`, 4000);
+      if (env.onValtozas) env.onValtozas();
+    } catch (e) { toast('❌ ' + errText(e), 4500); }
+    szamok = null; paintSzabalyok();
+    await szabalySzamol(); paintSzabalyok();
+  };
 
   // a lánc (📝 → 📦 köteg → 🧭): localStorage-ban, hogy az app bezárása után is folytatódjon
   const lancOlv = () => { try { return JSON.parse(lsGet('ck_tg_lanc', 'null')); } catch { return null; } };
@@ -546,22 +555,23 @@ export function createTriageTab(env) {
     if (!l) return;
     const ossz = l.lepesek.reduce((a, x) => a + x.ids.length, 0);
     box.innerHTML = `⛓ <b>${esc(l.nevek)}</b>: ` + (l.allapot === 'tartalom' ? `📝 tartalomírás (${esc(env.dbFile(l.lepesek[l.i].cel))}, ${fmt(l.lepesek[l.i].ids.length)} cikk)`
-      : l.allapot === 'koteg' ? `📦 a köteg feldolgozására vár (${fmt(ossz)} cikk) – ha visszajött, magától indul a 🧭 Triage` : '…') + ' → utána 🧭 Triage';
+      : l.allapot === 'koteg' ? `📦 a köteg feldolgozására vár (${fmt(ossz)} cikk) – ha visszajött, magától indul az újra döntés` : '…') + ' → utána 🧭 újra döntés';
   }
   async function lancTartalom(l) {
-    const lp = l.lepesek[l.i], ai = l.ai === 'koteg' ? 'claude' : l.ai;
+    const lp = l.lepesek[l.i], ai = l.ai === 'koteg' ? 'claude' : l.ai, koteg = l.ai === 'koteg' || !!l.koteg;
     let ar = {}; try { ar = JSON.parse(lsGet('ck_tt_arak', '{}')) || {}; } catch { /* nincs */ }
     const modell = lsGet('ck_tt_modell_' + ai, '') || (MODELLEK[ai] && MODELLEK[ai][0].m) || '';
     const x = ar[modell] || ((MODELLEK[ai] || []).find(y => y.m === modell) || {});
     const be = Array.isArray(x) ? x[0] : x.be, ki = Array.isArray(x) ? x[1] : x.ki;
-    await NATIVE.tartalomLista({ cel: lp.cel, ids: lp.ids, ai, modell, kotegelt: l.ai === 'koteg', ...(be != null ? { arBe: be, arKi: ki } : {}) });
+    await NATIVE.tartalomLista({ cel: lp.cel, ids: lp.ids, ai, modell, kotegelt: koteg, ...(be != null ? { arBe: be, arKi: ki } : {}) });
   }
   $('tg-kij-tartalom').onclick = async () => {
     if (!tartJelolt || !tartJelolt.length) return;
-    const l = { lepesek: tartJelolt, i: 0, ai: tartAi(), allapot: 'tartalom', nevek: kijelolt().join(', '), kezdet: Date.now() };
+    const l = { lepesek: tartJelolt, i: 0, ai: tartAi(), koteg: kotegBe(), allapot: 'tartalom', feladat: mire() === 'minden' ? 'javaslat' : 'szabaly',
+      nevek: mire() === 'minden' ? 'minden eldöntetlen' : kijelolt().join(', '), kezdet: Date.now() };
     try {
       await lancTartalom(l); lancIr(l);
-      toast(`📝 Tartalom indul: ${fmt(tartJelolt.reduce((a, x) => a + x.ids.length, 0))} cikk · ${l.ai === 'koteg' ? '📦 Claude kötegelt' : AI_NEV[l.ai]} – utána 🧭 Triage`, 3500);
+      toast(`📝 Tartalom indul: ${fmt(tartJelolt.reduce((a, x) => a + x.ids.length, 0))} cikk · ${AI_NEV[l.ai]}${l.koteg ? ' 📦 kötegelt' : ' ⚡ azonnal'} – utána 🧭 újra döntés`, 3500);
     } catch (e) { toast('❌ ' + errText(e), 4500); }
     paintLanc();
   };
@@ -571,7 +581,7 @@ export function createTriageTab(env) {
     const l = lancOlv(); if (!l) return;
     if (l.allapot === 'tartalom' && tartalomVege) {
       if (l.i + 1 < l.lepesek.length) { l.i++; lancIr(l); try { await lancTartalom(l); } catch (e) { toast('❌ ' + errText(e), 4000); lancIr(null); } paintLanc(); return; }
-      l.allapot = l.ai === 'koteg' ? 'koteg' : 'triage'; lancIr(l);
+      l.allapot = (l.ai === 'koteg' || l.koteg) ? 'koteg' : 'triage'; lancIr(l);
     }
     if (l.allapot === 'koteg') {
       let uton = 0;
@@ -588,105 +598,42 @@ export function createTriageTab(env) {
       await frissitAllapot();
       if (all && all.fut) return;                  // fut egy másik Triage: majd legközelebb
       lancIr(null);
-      toast(`⛓ A tartalom kész – indul a 🧭 Triage: ${l.nevek}`, 3500);
-      await indit('szabaly');
+      toast(`⛓ A tartalom kész – indul az újra döntés: ${l.nevek}`, 3500);
+      await indit(l.feladat || 'szabaly');
     }
     paintLanc();
   }
-  try { NATIVE.addListener('tartalom', ev => { if (ev && ev.tipus === 'vege') setTimeout(() => lancTovabb(true), 1500); else if (ev && ev.tipus === 'koteg') setTimeout(() => lancTovabb(false), 1500); }); } catch { /* böngészőben nincs */ }
+  try { NATIVE.addListener('tartalom', ev => {
+    if (ev && ev.tipus === 'vege') setTimeout(() => lancTovabb(true), 1500); else if (ev && ev.tipus === 'koteg') setTimeout(() => lancTovabb(false), 1500);
+    if (ev && ev.kotegek != null) { kotegBetolt(ev); if (env.isTabVisible()) paintKotegek(); }
+  }); } catch { /* böngészőben nincs */ }
+
+  // ── v1.20 📦 kötegek: elküldve, kész x / y, visszajött ───────────────────────────────────────
+  const K_ALL = { in_progress: '⏳ feldolgozás alatt', canceling: '✖ lemondás folyamatban', ended: '⏳ visszajött – beírás a következő ellenőrzéskor',
+    feldolgozva: '✅ visszajött és beírva', hiba: '❌ hiba' };
+  function kotegBetolt(a) { try { kotegek = JSON.parse((a && a.kotegek) || '[]') || []; } catch { kotegek = []; } kotegEll = (a && a.kotegEllenorizve) || kotegEll; }
+  async function kotegFrissit() { if (typeof NATIVE.tartalomAllapot !== 'function') return; try { kotegBetolt(await NATIVE.tartalomAllapot()); } catch { /* marad */ } }
+  function paintKotegek() {
+    const box = $('tg-kotegek'); if (!box) return;
+    if (!kotegek.length) { box.className = 'box'; box.textContent = 'Még nem volt köteg.'; return; }
+    box.className = 'box';
+    box.innerHTML = kotegek.slice(0, 3).map(k => {
+      const n = Number(k.db) || 0, kesz = Number(k.kesz) || 0;
+      return `<div class="tg-koteg">📦 <b>${esc(env.dbFile(k.cel))}</b> · ${fmt(n)} cikk · ${esc(k.modell || '')}` +
+        `<br>elküldve: <b>${esc(mikor(k.kuldve))}</b> · ${esc(K_ALL[k.statusz] || k.statusz || '')}` +
+        `<br>kész: <b>${fmt(kesz)}</b> / ${fmt(n)}${k.hibas ? ` · ${fmt(k.hibas)} hibás` : ''} · visszajött: <b>${k.lezarva ? esc(mikor(k.lezarva)) : '–'}</b>` +
+        (k.uzenet ? `<br><small>${esc(k.uzenet)}</small>` : '') + '</div>';
+    }).join('<hr class="tg-hr">') + `<div class="info" style="margin-top:6px">Utolsó ellenőrzés: ${kotegEll ? esc(mikor(kotegEll)) : '–'} · a telefon negyedóránként magától is ránéz</div>`;
+  }
+  $('tg-koteg-ell').onclick = async () => {
+    if (typeof NATIVE.kotegEllenoriz !== 'function') return;
+    $('tg-koteg-ell').disabled = true;
+    try { const r = await NATIVE.kotegEllenoriz(); kotegBetolt(r); paintKotegek(); toast('📦 Ellenőrizve', 1500); setTimeout(() => lancTovabb(false), 800); }
+    catch (e) { toast('❌ ' + errText(e), 4000); }
+    $('tg-koteg-ell').disabled = false;
+  };
   setInterval(() => { if (lancOlv()) lancTovabb(false); }, 5 * 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && lancOlv()) lancTovabb(false); });
-
-  // ── v1.17: futásállapot a 🧩 gombok alatt, 🪜 2. kör, 🗑 tömeges törlés ─────────────────────────
-  function paintKijFutas() {
-    const box = $('tg-kij-futas'); if (!box) return;
-    if (torles) { box.className = 'box ok'; box.innerHTML = torles; return; }
-    const a = all || {};
-    if (a.fut) {
-      box.className = 'box ok';
-      box.innerHTML = `▶ ${esc(FELADAT[a.feladat] || a.feladat)} · ${a.futOssz ? `<b>${fmt(a.futDb || 0)}</b> / ${fmt(a.futOssz)}` : '…'}` +
-        `${a.futKerdes ? ` · ❓ ${fmt(a.futKerdes)}` : ''}${a.futLepcso ? ` · 🪜 ${fmt(a.futLepcso)}` : ''} · ${dollar(a.futMikro)} · ${esc(tartam(Date.now() - (a.kezdet || Date.now())))}` +
-        (a.allapot ? `<br><small>${esc(a.allapot)}</small>` : '');
-      return;
-    }
-    let u = null; try { u = JSON.parse(a.utolso || 'null'); } catch { /* nincs */ }
-    box.className = 'box' + (u && u.hiba ? ' no' : '');
-    box.innerHTML = u ? `⏹ Legutóbb (${esc(mikor(u.kezdet))}): ${esc(FELADAT[u.feladat] || u.feladat)}<br>${esc(u.ok || '')} · ${dollar(u.mikro)} · ${esc(tartam(u.ms || 0))}` : '⏹ Még nem futott';
-  }
-
-  const MASODIK_SQL = "SELECT COUNT(*) FROM bookmarks WHERE COALESCE(decision, '') = '' AND (COALESCE(ai_detail, '') LIKE '%\"lepcso\":1%' OR COALESCE(ai_detail, '') LIKE '%\"lepcso\": 1%')";
-  async function lepcsoSzamol() {
-    let n = 0;
-    for (const c of celok()) { try { n += Number((await env.q(c, MASODIK_SQL))[0][0]) || 0; } catch { /* régi felépítés */ } }
-    lepcsoDb = n;
-    const t = n ? `🪜 2. kör: ${fmt(n)} bizonytalan → GPT + Gemini` : '🪜 2. kör: nincs bizonytalan cikk';
-    $('tg-masodik').textContent = t; $('tg-kij-masodik').textContent = t;
-    $('tg-kij-masodik').style.display = n ? '' : 'none';
-    $('tg-masodik').disabled = $('tg-kij-masodik').disabled = !n || !!(all && all.fut);
-  }
-
-  const mintaBox = () => $('tg-kij-minta');
-  function mintaZar() { torMinta = null; mintaBox().style.display = 'none'; mintaBox().innerHTML = ''; }
-  async function mintaMutat() {
-    const m = torMinta; if (!m) return;
-    const parok = Object.entries(m.ids).flatMap(([c, l]) => l.map(id => [c, id]));
-    for (let i = parok.length - 1; i > 0 && i >= parok.length - 20; i--) { const j = Math.floor(Math.random() * (i + 1)); [parok[i], parok[j]] = [parok[j], parok[i]]; }
-    const valaszt = parok.slice(-20);
-    const sorok = [];
-    for (const c of [...new Set(valaszt.map(x => x[0]))]) {
-      const ids = valaszt.filter(x => x[0] === c).map(x => Number(x[1]));
-      try {
-        for (const r of await env.q(c, `SELECT COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(NULLIF(domain, ''), source, '') FROM bookmarks WHERE id IN (${ids.join(',')})`))
-          sorok.push(`<div class="gy-row"><span class="gy-n">${esc(r[0])}</span><span class="gy-t">${esc(env.dbFile(c))} · ${esc(r[1])}</span></div>`);
-      } catch (e) { sorok.push(`<div class="gy-row err">❌ ${esc(errText(e))}</div>`); }
-    }
-    const box = mintaBox();
-    box.style.display = '';
-    box.innerHTML = `<div class="tg-kcim">🗑 ${fmt(m.n)} cikk törölhető</div>` +
-      `<div class="tg-kfej">${Object.entries(m.ids).map(([c, l]) => `${esc(env.dbFile(c))}: ${fmt(l.length)}`).join(' · ')} · kijelölve: ${esc(kijelolt().join(', '))}</div>` +
-      `<div class="info">Véletlen minta (${valaszt.length}) – ha van köztük olyan, ami kell, add a szót a szabály kivétel-szavaihoz, és kérj új listát.</div>` +
-      `<div class="tg-lista">${sorok.join('')}</div>` +
-      `<div class="tt-row"><button class="big-btn2" id="tg-minta-uj">🔄 Új minta</button><button class="big-btn2" id="tg-minta-megse">Mégse</button></div>` +
-      `<button class="big-btn danger" id="tg-minta-torol">🗑 Mind a ${fmt(m.n)} cikk törlése</button>`;
-    $('tg-minta-uj').onclick = mintaMutat;
-    $('tg-minta-megse').onclick = mintaZar;
-    $('tg-minta-torol').onclick = tomegesTorles;
-    box.scrollIntoView({ block: 'nearest' });
-  }
-  $('tg-kij-torol').onclick = async () => {
-    if (typeof NATIVE.triageTorolhetok !== 'function') { toast('Ehhez az új (v1.17) APK kell', 3000); return; }
-    if (env.naploNyitva && !env.naploNyitva()) { toast('❌ A napló (naplo.db) nincs megnyitva – a törlés most nem lehetséges', 4500); return; }
-    const box = mintaBox(); box.style.display = ''; box.innerHTML = '⏳ A törölhető cikkek összegyűjtése…';
-    try {
-      const r = await NATIVE.triageTorolhetok();
-      const ids = {};
-      for (const [c, csv] of Object.entries((r && r.ids) || {})) { const l = String(csv || '').split(',').filter(Boolean).map(Number); if (l.length && env.isDbOpen(c)) ids[c] = l; }
-      const n = Object.values(ids).reduce((a, l) => a + l.length, 0);
-      if (!n) { mintaZar(); toast('Nincs törölhető cikk (csak a kivétel-szavas szabályoknál lehet)', 3500); return; }
-      torMinta = { ids, n };
-      await mintaMutat();
-    } catch (e) { mintaZar(); toast('❌ ' + errText(e), 4500); }
-  };
-  async function tomegesTorles() {
-    const m = torMinta; if (!m || torles) return;
-    const nevek = kijelolt().join(', ');
-    if (!confirm(`Véglegesen törlöd mind a ${fmt(m.n)} cikket (🧩 ${nevek}, kivétel-szó nélkül)?\n\nElőtte biztonsági mentés készül, a cikkek a naplóba kerülnek („törölni”, a szabály nevével). A profilt nem befolyásolják. Nem vonható vissza.`)) return;
-    mintaZar();
-    let kesz = 0;
-    const ok = `🧩 ${nevek}: tömeges törlés (nincs kivétel-szó)`;
-    try {
-      for (const [c, l] of Object.entries(m.ids)) {
-        torles = `🗑 Törlés: ${esc(env.dbFile(c))} – biztonsági mentés…`; paintKijFutas(); paintKij();
-        kesz += await env.tomegesTorles(c, l, ok, (i, n) => { torles = `🗑 Törlés: ${esc(env.dbFile(c))} · <b>${fmt(i)}</b> / ${fmt(n)}`; paintKijFutas(); });
-      }
-      toast(`🗑 Tömegesen törölve: ${fmt(kesz)} cikk (a naplóba)`, 4000);
-    } catch (e) { toast(`❌ ${errText(e)}${kesz ? ` – addig ${fmt(kesz)} cikk törlődött` : ''}`, 6000); }
-    torles = null;
-    tartKulcs = null;
-    paintKijFutas();
-    szabalySzamol().then(paintSzabalyok);
-    if (env.onValtozas) env.onValtozas();
-  }
 
   async function refresh() {
     if (nincsNativ()) { paintFutas(); return; }
@@ -697,7 +644,7 @@ export function createTriageTab(env) {
     szabalySzamol().then(() => paintSzabalyok());
     await paintSzamok();
     await kerdesBetolt();
-    await lepcsoSzamol();
+    await kotegFrissit(); paintKotegek();
   }
 
   /** 📌 a kártyáról: a cikk egy szabály példája lesz (a 🧭 fülön kell kiválasztani, melyiké). */
