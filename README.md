@@ -341,6 +341,9 @@ v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, ker
 
 ## Verziók
 
+- **v1.20.1** – a 👁 szúrópróba-lista: sorszám a címek előtt (a szint helyett); 🎨 Kinézet → 👁 Szúrópróba-lista: a címre,
+  a webcímre és a tartalomra külön betűméret (px), sortávolság és hexa szín, csíkozott sorok, elválasztó vonal (szín, vastagság),
+  előnézettel (`ck_szp_stilus`).
 - **v1.20** – a 🧭 Triage fül egyszerűsítve, a munka sorrendjében: 📁 fájlok · 🤖 döntő AI-k (kapcsolók) · ① 🧩 szabályok ·
   ② 📋 **szabály-javaslat** (a kivétel-szó nélküli cikkek „🗑 törölni · 5” javaslatot kapnak AI nélkül – nem töröl; a régi
   🗑 tömeges törlés megszűnt) · ③ 🧭 döntés egy ▶ Indítás gombbal (🧩 a kijelöltekre / 🌐 minden eldöntetlenre, egy futás) ·

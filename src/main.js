@@ -577,12 +577,14 @@ async function szpLap() {
     ORDER BY ai_score DESC, id DESC LIMIT 200 OFFSET ${szp.lap * 200}`, szp.params);
   szp.lap++;
   const box = $('szp-lista');
-  for (const [id, cim, url, note, pont] of rows) {
+  const kezd = (szp.lap - 1) * 200;
+  for (const [i, [id, cim, url, note, pont]] of rows.entries()) {
     const d = document.createElement('div');
     d.className = 'szp-sor' + (szp.ki.has(Number(id)) ? ' ki' : '');
     d.dataset.id = id; d.dataset.url = url;
     const n = String(note).trim();
-    d.innerHTML = `<div class="szp-t"><span class="szp-sz">${szintBol(pont)}</span>${esc(cim)}</div><div class="szp-u">${esc(urlRovid(url))}</div>` +
+    d.dataset.szint = szintBol(pont);
+    d.innerHTML = `<div class="szp-t"><span class="szp-sz">${kezd + i + 1}.</span>${esc(cim)}</div><div class="szp-u">${esc(urlRovid(url))}</div>` +
       (n ? `<div class="szp-n">${esc(n)}</div>${n.length > 160 ? '<div class="szp-tb">▾ több</div>' : ''}` : '');
     box.appendChild(d);
   }
@@ -637,6 +639,53 @@ async function szpKivesz(sor) {
     szpKivesz(sor);
   });
 }
+// ── v1.20: a 👁 szúrópróba-lista megjelenése (🎨 Kinézet fül): betű, sortávolság, szín, csíkozás, elválasztó vonal ──
+const SZP_ALAP = { cimM: 13, cimS: 1.4, cimC: '', urlM: 11.5, urlS: 1.3, urlC: '', tartM: 12, tartS: 1.4, tartC: '', csik: false, vonalC: '', vonalV: 1 };
+const SZP_HAT = { cimM: [9, 30], urlM: [8, 30], tartM: [8, 30], cimS: [1, 3], urlS: [1, 3], tartS: [1, 3], vonalV: [0, 6] };
+const SZP_SZIN = ['cimC', 'urlC', 'tartC', 'vonalC'];
+let szpSt = { ...SZP_ALAP };
+try { szpSt = { ...SZP_ALAP, ...(JSON.parse(lsGet('ck_szp_stilus', '{}')) || {}) }; } catch { /* alap */ }
+const hexVagy = v => { const t = String(v || '').trim(); if (!t) return ''; const m = t.match(/^#?([0-9a-f]{6})$/i); return m ? '#' + m[1].toLowerCase() : null; };
+const szamVagy = (v, [lo, hi]) => { const n = Number(String(v ?? '').trim().replace(',', '.')); return Number.isFinite(n) && n >= lo && n <= hi ? Math.round(n * 10) / 10 : null; };
+function szpStAlkalmaz() {
+  const r = document.documentElement.style;
+  for (const k of ['cim', 'url', 'tart']) {
+    r.setProperty(`--szp-${k}-m`, szpSt[k + 'M'] + 'px'); r.setProperty(`--szp-${k}-s`, String(szpSt[k + 'S']));
+    if (szpSt[k + 'C']) r.setProperty(`--szp-${k}-c`, szpSt[k + 'C']); else r.removeProperty(`--szp-${k}-c`);
+  }
+  r.setProperty('--szp-vonal-v', szpSt.vonalV + 'px');
+  if (szpSt.vonalC) r.setProperty('--szp-vonal-c', szpSt.vonalC); else r.removeProperty('--szp-vonal-c');
+  for (const id of ['szp-lista', 'szpb-minta']) $(id).classList.toggle('csik', !!szpSt.csik);
+}
+function szpStMezok() {
+  for (const k of Object.keys(SZP_HAT)) $('szpb-' + k).value = String(szpSt[k]);
+  for (const k of SZP_SZIN) { $('szpb-' + k).value = szpSt[k]; $(`szpb-${k}-p`).style.background = szpSt[k] || 'transparent'; }
+  $('szpb-csik').checked = !!szpSt.csik;
+}
+document.querySelectorAll('[data-szpl]').forEach(b => b.addEventListener('click', () => {
+  const [k, d] = b.dataset.szpl.split(':'); const [lo, hi] = SZP_HAT[k];
+  const v = szamVagy($('szpb-' + k).value, [-1e9, 1e9]) ?? szpSt[k];
+  $('szpb-' + k).value = String(Math.round(clamp(v + Number(d), lo, hi) * 10) / 10);
+}));
+for (const k of SZP_SZIN) $('szpb-' + k).addEventListener('input', () => { const h = hexVagy($('szpb-' + k).value); $(`szpb-${k}-p`).style.background = h || 'transparent'; });
+$('szpb-ok').onclick = () => {
+  const uj = { ...szpSt, csik: $('szpb-csik').checked };
+  for (const [k, hat] of Object.entries(SZP_HAT)) {
+    const v = szamVagy($('szpb-' + k).value, hat);
+    if (v == null) { toast(`⚠️ ${String(hat[0]).replace('.', ',')} és ${String(hat[1]).replace('.', ',')} közötti számot írj`, 3000); $('szpb-' + k).focus(); return; }
+    uj[k] = v;
+  }
+  for (const k of SZP_SZIN) {
+    const h = hexVagy($('szpb-' + k).value);
+    if (h == null) { toast('⚠️ Hibás szín – #rrggbb formában (pl. #e8e8e8), vagy hagyd üresen', 3500); $('szpb-' + k).focus(); return; }
+    uj[k] = h;
+  }
+  szpSt = uj; lsSet('ck_szp_stilus', JSON.stringify(szpSt)); szpStAlkalmaz(); szpStMezok();
+  toast('👁 Szúrópróba-lista: mentve', 2000);
+};
+$('szpb-alap').onclick = () => { szpSt = { ...SZP_ALAP }; lsSet('ck_szp_stilus', JSON.stringify(szpSt)); szpStAlkalmaz(); szpStMezok(); toast('↩ Szúrópróba-lista: alapértelmezés', 2000); };
+szpStAlkalmaz(); szpStMezok();
+
 $('szp-tobb').onclick = () => szpLap().catch(e => toast('❌ ' + errText(e), 4000));
 $('szp-run').onclick = async () => {
   if (await runBulk(szp.kind)) closeModal('szp-overlay');
