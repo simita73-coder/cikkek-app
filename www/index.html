@@ -790,10 +790,13 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
         </div>
         <div class="section">
           <h3>🤖 Besorolás AI-val</h3>
-          <div class="info">A Claude a cím és a webcím alapján választ, csak a te listádról; tartalom nem készül. Amit te adtál (✋), ahhoz nem nyúl, a 🗑 jelöltek kimaradnak.</div>
+          <div class="info">A Claude csak a te listádról választ; új tartalom nem készül. Amit te adtál (✋), ahhoz nem nyúl, a 🗑 jelöltek kimaradnak.</div>
           <div class="field-label">Melyik adatbázis</div>
           <div class="seg" id="kai-db"></div>
           <div class="info" id="kai-var"></div>
+          <div class="field-label">Mit kapjon meg az AI</div>
+          <div class="seg" id="kai-mit"><button data-kaim="0">Csak cím</button><button data-kaim="1">+ címkék</button><button data-kaim="2">+ címkék, tartalom</button></div>
+          <div class="info" id="kai-mit-info"></div>
           <div class="field-label">Modell</div>
           <select id="kai-modell" class="txt-input"></select>
           <div class="field-label">Legfeljebb ennyi cikk (a legújabbtól visszafelé)</div>
@@ -1229,6 +1232,18 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
       </div>
 
       <div class="set-page" data-page="aibe">
+        <div class="section">
+          <h3>💳 Egyenleg</h3>
+          <div id="sz-gombok" style="display:flex;flex-direction:column;gap:8px"></div>
+          <div class="info">Megnyitja az AI számlázási oldalát a böngészőben: ott látod az egyenleget és a fogyasztást.</div>
+          <button class="big-btn2" id="sz-szerk">✏️ Linkek szerkesztése</button>
+          <div id="sz-szerk-doboz" style="display:none">
+            <textarea id="sz-szoveg" class="txt-input mono" rows="8" spellcheck="false" autocapitalize="off"></textarea>
+            <div class="row2"><button class="big-btn2" id="sz-alap" style="flex:1">↩ Alap linkek</button><button class="big-btn" id="sz-ment" style="flex:2">💾 Mentés</button></div>
+            <div class="info">Soronként: Név = webcím. Ahány sor, annyi gomb. A fájl: Cikkek/szamlazas.txt</div>
+          </div>
+        </div>
+
         <div class="section">
           <h3>🧠 AI-k és modellek</h3>
           <div id="tg-aik"></div>

@@ -17,6 +17,7 @@ import { createMhtmlTomeg } from './mhtml-tomeg.js';
 import { createMhtmlTanito } from './mhtml-tanito.js';
 import { createKategoriaTab, katLista } from './kategoria-ful.js';
 import { ALAP_KATEGORIAK } from './alap-kategoriak.js';
+import { createSzamlazas } from './szamlazas.js';
 import { COLUMNS, DATA_COLS, katTriage, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
 import pkg from '../package.json';
 
@@ -715,7 +716,7 @@ function refreshTab(tab) {
   else if (tab === 'del') { refreshDeletableCount(); refreshFixCount(); }
   else if (tab === 'naplo') naploTab.refresh();
   else if (tab === 'csere') { /* v1.8: csak az összevonás maradt – nincs mit frissíteni */ }
-  else if (tab === 'triage' || tab === 'aibe') triageTab.refresh();
+  else if (tab === 'triage' || tab === 'aibe') { triageTab.refresh(); if (tab === 'aibe') szamlazas.refresh(); }
   else if (tab === 'gyujtes') gyujtoTab.refresh();
   else if (tab === 'kat') katTab.refresh();
   else if (tab === 'tartalom') tartalomTab.refresh();
@@ -2099,6 +2100,7 @@ const katTab = createKategoriaTab({
     toast(`🗂 ${kat || 'Nincs kategória'} – ${fmt(allIds.length)} cikk`, 2500);
   },
 });
+const szamlazas = createSzamlazas({ $, NATIVE, toast, esc, errText, getPath });      // v1.22.1: 💳 egyenleg-linkek (⚙️ 🧠)
 $('card-kat').onclick = () => katTab.valaszto(currentRec());
 
 // ── 📡 Hír-Radar gyűjtés (⚙️ 📡 Gyűjtés fül) – lásd gyujto-ful.js és android-extra/Gyujto*.java ──

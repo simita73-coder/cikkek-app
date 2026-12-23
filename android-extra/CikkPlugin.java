@@ -2110,18 +2110,26 @@ public class CikkPlugin extends Plugin {
 
     // ── v1.22: 🤖 besorolás AI-val (KategoriaAI) ──
 
-    /** {fut, most, kulcs, be, ki (mért token / cikk, 0 = még nincs), var, kotegek (csak a kategóriásak, JSON), ellenorizve, proba} */
+    /** {fut, most, kulcs, atlag, kotegek (csak a kategóriásak, JSON), ellenorizve, proba} */
     private JSObject katAiAllapot() {
         SharedPreferences sp = TartalomSzolgaltatas.prefs(getContext());
         JSObject r = new JSObject();
         r.put("fut", KategoriaAI.fut());
         r.put("most", KategoriaAI.most());
         r.put("kulcs", !sp.getString("kulcs_claude", "").trim().isEmpty());
-        r.put("be", (double) sp.getFloat("katAiBe", 0f));
-        r.put("ki", (double) sp.getFloat("katAiKi", 0f));
+        JSObject atl = new JSObject();                   // {"hr1": "150.2|18.4"}: mért token / cikk (be | ki)
+        for (String c : new String[] {"hr", "bm", "hb"}) {
+            for (int m = 0; m <= 2; m++) {
+                String a = sp.getString("katAi_" + c + m, "");
+                if (!a.isEmpty()) {
+                    atl.put(c + m, a);
+                }
+            }
+        }
+        r.put("atlag", atl);
         List<Object> l = new ArrayList<>();
         for (Map<String, Object> k : KotegWorker.lista(sp)) {
-            if ("kat".equals(KotegWorker.s(k.get("fajta")))) {
+            if (KotegWorker.kat(k)) {
                 l.add(k);
             }
         }
@@ -2140,7 +2148,7 @@ public class CikkPlugin extends Plugin {
         }
     }
 
-    /** Indítás a háttérben: {db, path, lista, modell, arBe, arKi, bizonytalan, proba, darab}; események: kategoria / aiHalad, aiVege. */
+    /** Indítás a háttérben: {db, path, lista, modell, arBe, arKi, bizonytalan, mit (0–2), proba, darab}; események: kategoria / aiHalad, aiVege. */
     @PluginMethod
     public void kategoriaAiIndit(PluginCall call) {
         final Context ctx = getContext();
@@ -2150,6 +2158,7 @@ public class CikkPlugin extends Plugin {
         final boolean proba = Boolean.TRUE.equals(call.getBoolean("proba", false));
         final boolean biz = Boolean.TRUE.equals(call.getBoolean("bizonytalan", false));
         final long darab = Math.round(call.getDouble("darab", 0.0));
+        final int mit = (int) Math.max(0, Math.min(2, Math.round(call.getDouble("mit", 1.0))));
         final double arBe = call.getDouble("arBe", 0.0);
         final double arKi = call.getDouble("arKi", 0.0);
         final Tartalom.Beallitas b = new Tartalom.Beallitas();
@@ -2192,9 +2201,9 @@ public class CikkPlugin extends Plugin {
             try {
                 Tartalom.Halozat h = new TartalomSzolgaltatas.AndroidHalozat(ctx);
                 if (proba) {
-                    KategoriaAI.proba(KotegWorker.mappa(ctx), cel, path, katok, biz, b, h, arBe, arKi, sp, f);
+                    KategoriaAI.proba(KotegWorker.mappa(ctx), cel, path, katok, biz, mit, b, h, arBe, arKi, sp, f);
                 } else {
-                    long[] r = KategoriaAI.kuld(ctx, cel, path, katok, darab, biz, b, h, arBe, arKi, sp, f);
+                    long[] r = KategoriaAI.kuld(ctx, cel, path, katok, darab, biz, mit, b, h, arBe, arKi, sp, f);
                     v.put("kuldve", r[0]);
                     v.put("koteg", r[1]);
                 }

@@ -119,6 +119,11 @@ public class KotegWorker extends Worker {
         return "in_progress".equals(st) || "canceling".equals(st) || "ended".equals(st);
     }
 
+    /** v1.22: 🗂 kategória-köteg (KategoriaAI)? A fajta végén a fokozat áll: kat0 / kat1 / kat2 (v1.22: „kat”). */
+    static boolean kat(Map<String, Object> k) {
+        return s(k.get("fajta")).startsWith("kat");
+    }
+
     static int folyamatban(SharedPreferences sp) {
         int n = 0;
         for (Map<String, Object> k : lista(sp)) {
@@ -247,7 +252,7 @@ public class KotegWorker extends Worker {
                 } catch (Tartalom.LealloHiba e) {
                     if (e.getMessage() != null && e.getMessage().startsWith("A köteg nem található")) {
                         // a köteg eltűnt (lejárt / törölték): a cikkek vissza a sorba
-                        long v = "kat".equals(s(k.get("fajta"))) ? l(k.get("db")) : visszaMind(ctx, k);
+                        long v = kat(k) ? l(k.get("db")) : visszaMind(ctx, k);
                         k.put("statusz", "hiba");
                         k.put("vissza", v);
                         k.put("lezarva", System.currentTimeMillis());
@@ -269,7 +274,7 @@ public class KotegWorker extends Worker {
                 k.put("uzenet", "");
                 if ("ended".equals(info.statusz)) {
                     try {
-                        if ("kat".equals(s(k.get("fajta")))) {
+                        if (kat(k)) {
                             KategoriaAI.beir(ctx, sp, h, kulcs, k, info);
                         } else {
                             beir(ctx, sp, h, kulcs, k, info);

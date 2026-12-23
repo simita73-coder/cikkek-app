@@ -28,8 +28,9 @@ import java.util.regex.Pattern;
 /**
  * Cikkek – 🤖 kategória-besorolás AI-val, tartalomkészítés nélkül (v1.22).
  *
- * A Claude csak a címet, a webcímet és a zárt listát (kategoriak.txt – minden indításkor frissen beolvasva) kapja meg,
- * egy kérésben 50 cikkel. Ami nincs a listán, azt a program eldobja (Kategoria.ervenyes).
+ * A Claude a címet, a webcímet és a zárt listát (kategoriak.txt – minden indításkor frissen beolvasva) kapja meg, egy
+ * kérésben 50 cikkel. v1.22.1: kérhetően a címkéket (mit = 1) vagy a címkéket és a tartalom elejét is (mit = 2); ahol nincs
+ * címke, de van tartalom, ott az 1-es fokozat is a tartalom elejét küldi. Ami nincs a listán, azt a program eldobja (Kategoria.ervenyes).
  *
  *  🧪 próba:   500 véletlen cikk, azonnali hívással; az eredmény csak egy fájlba kerül (kat_proba.json), az adatbázisba
  *              akkor, ha a felhasználó az összevetés után kéri
@@ -47,6 +48,8 @@ public final class KategoriaAI {
     static final int EGY_KERES = 50;                 // cikk egy kérésben
     static int KOTEG_KERES = 1000;                   // kérés egy kötegben (= 50 000 cikk); a gépi tesztben kisebb
     static final int PROBA_DB = 500;
+    static final int CIMKE_MAX = 200;                // karakter
+    static final int TARTALOM_MAX = 350;
     static final String PROBA_FAJL = "kat_proba.json";
     static final String SORREND_UJ = "id DESC";
     static final String FELT = Kategoria.SZABAD + " AND COALESCE(decision, '') <> 'torolni' AND " + Kategoria.CIM + " <> ''";
@@ -57,6 +60,8 @@ public final class KategoriaAI {
         public String cim = "";
         public String url = "";
         public String forras = "";
+        public String cimkek = "";
+        public String tartalom = "";
         public String regi = "";
         public String regiKi = "";
     }
@@ -91,12 +96,13 @@ public final class KategoriaAI {
     /** A listát tartalmazó utasítás + a cikkek. */
     public static String prompt(List<Kategoria.Kat> katok, List<Cikk> cikkek) {
         StringBuilder b = new StringBuilder();
-        b.append("Magyar hírarchívum cikkeit sorolod be a cím és a webcím alapján.\n\n"
+        b.append("Magyar hírarchívum cikkeit sorolod be a cím, a webcím és – ha van – a címkék és a tartalom alapján.\n\n"
                 + "SZABÁLYOK\n"
                 + "- Minden cikk 1–3 kategóriát kap, KIZÁRÓLAG az alábbi listából, betűre pontosan a listán szereplő néven.\n"
                 + "- Új kategóriát kitalálni tilos. A zárójeles csoportnév nem kategória.\n"
                 + "- A legjellemzőbb áll elöl. Csak azt add meg, amiről a cikk TÉNYLEGESEN szól: egy jó kategória jobb, mint három erőltetett.\n"
                 + "- Szóképek, nevek ne tévesszenek meg (pl. „megrendítő szavakkal” nem Nyelv, „vihart kavart” nem Időjárás).\n"
+                + "- Ha van címke vagy tartalom, az a mérvadó: a cím gyakran csak figyelemfelkeltő.\n"
                 + "- A webcímben lévő rovat segítség, de nem kötelez.\n"
                 + "- Ha egyik sem illik, vagy a címből nem derül ki: -\n\n"
                 + "KATEGÓRIÁK\n");
@@ -120,9 +126,21 @@ public final class KategoriaAI {
             if (!u.isEmpty()) {
                 b.append(" | ").append(u);
             }
+            if (!c.cimkek.isEmpty()) {
+                b.append(" | címkék: ").append(c.cimkek);
+            }
+            if (!c.tartalom.isEmpty()) {
+                b.append(" | tartalom: ").append(c.tartalom);
+            }
             b.append('\n');
         }
         return b.toString();
+    }
+
+    /** Mit kapjon meg az AI a cikkről: 0 = csak cím · 1 = + címkék (címke nélküli cikknél a tartalom eleje) · 2 = + címkék és tartalom. */
+    static void szukit(Cikk c, int mit) {
+        c.cimkek = mit >= 1 ? Tartalom.vag(Tartalom.egysor(c.cimkek), CIMKE_MAX) : "";
+        c.tartalom = mit >= 2 || (mit == 1 && c.cimkek.isEmpty()) ? Tartalom.vag(Tartalom.egysor(c.tartalom), TARTALOM_MAX) : "";
     }
 
     /** A webcím lényege: protokoll, www és a paraméterek nélkül, legfeljebb 110 karakter. */
@@ -158,9 +176,10 @@ public final class KategoriaAI {
 
     // ── a cikkek kiválasztása ───────────────────────────────────────────────────
 
-    static List<Cikk> olvas(SQLiteDatabase d, String hol, String rend, int limit) {
+    static List<Cikk> olvas(SQLiteDatabase d, String hol, String rend, int limit, int mit) {
         List<Cikk> l = new ArrayList<>();
-        try (Cursor c = d.rawQuery("SELECT id, uid, " + Kategoria.CIM + ", COALESCE(url, ''), COALESCE(kat, ''), COALESCE(kat_ki, '')"
+        try (Cursor c = d.rawQuery("SELECT id, uid, " + Kategoria.CIM + ", COALESCE(url, ''), COALESCE(kat, ''), COALESCE(kat_ki, ''), "
+                + (mit >= 1 ? "COALESCE(NULLIF(TRIM(custom_tags), ''), tags, ''), substr(COALESCE(note, ''), 1, 700)" : "'', ''")
                 + " FROM bookmarks WHERE " + hol + " ORDER BY " + rend + " LIMIT " + limit, null)) {
             while (c.moveToNext()) {
                 Cikk k = new Cikk();
@@ -170,6 +189,9 @@ public final class KategoriaAI {
                 k.url = c.getString(3);
                 k.regi = c.getString(4);
                 k.regiKi = c.getString(5);
+                k.cimkek = c.getString(6);
+                k.tartalom = c.getString(7);
+                szukit(k, mit);
                 l.add(k);
             }
         }
@@ -184,12 +206,12 @@ public final class KategoriaAI {
     // ── 🧪 próba ────────────────────────────────────────────────────────────────
 
     /** 500 véletlen cikk azonnal, mentés nélkül. Az eredmény (JSON) a fájlba is bekerül. */
-    public static String proba(File mappa, String cel, String path, List<Kategoria.Kat> katok, boolean csakBiz, Tartalom.Beallitas b,
+    public static String proba(File mappa, String cel, String path, List<Kategoria.Kat> katok, boolean csakBiz, int mit, Tartalom.Beallitas b,
                                Tartalom.Halozat h, double arBe, double arKi, SharedPreferences sp, Figyelo f) throws Exception {
         List<Cikk> l;
         SQLiteDatabase d = TriageSzolgaltatas.nyit(path, false);
         try {
-            l = olvas(d, FELT, "RANDOM()", csakBiz ? PROBA_DB * 20 : PROBA_DB);
+            l = olvas(d, FELT, "RANDOM()", csakBiz ? PROBA_DB * 20 : PROBA_DB, mit);
         } finally {
             d.close();
         }
@@ -230,6 +252,8 @@ public final class KategoriaAI {
                 s.put("cim", c.cim);
                 s.put("url", c.url);
                 s.put("regi", c.regi);
+                s.put("cimkek", c.cimkek);
+                s.put("tartalom", !c.tartalom.isEmpty());
                 s.put("uj", k[j] == null ? "?" : k[j]);
                 sorok.add(s);
             }
@@ -238,7 +262,7 @@ public final class KategoriaAI {
         if (be > 0) {
             TartalomSzolgaltatas.Stat.hozzaad(0, 0, be, ki, mikro);
             TartalomSzolgaltatas.Stat.ment(sp);
-            atlagMent(sp, be, ki, sorok.size());
+            atlagMent(sp, cel, mit, be, ki, sorok.size());
         }
         if (sorok.isEmpty()) {
             throw new IllegalStateException(hiba.isEmpty() ? "Megállítva" : hiba);
@@ -246,6 +270,7 @@ public final class KategoriaAI {
         Map<String, Object> o = new LinkedHashMap<>();
         o.put("db", cel);
         o.put("modell", b.modell);
+        o.put("mit", (long) mit);
         o.put("ido", System.currentTimeMillis());
         o.put("mikro", mikro);
         o.put("be", be);
@@ -298,10 +323,10 @@ public final class KategoriaAI {
         }
     }
 
-    /** A mért fogyasztás cikkenként (token) – a költségbecsléshez. */
-    static void atlagMent(SharedPreferences sp, long be, long ki, long cikk) {
+    /** A mért fogyasztás cikkenként (token), adatbázisonként és fokozatonként – a költségbecsléshez. */
+    static void atlagMent(SharedPreferences sp, String cel, int mit, long be, long ki, long cikk) {
         if (cikk >= 50 && be > 0) {
-            sp.edit().putFloat("katAiBe", (float) be / cikk).putFloat("katAiKi", (float) ki / cikk).apply();
+            sp.edit().putString("katAi_" + cel + mit, (be * 10 / cikk) / 10.0 + "|" + (ki * 10 / cikk) / 10.0).apply();
         }
     }
 
@@ -310,7 +335,7 @@ public final class KategoriaAI {
     /** Van-e ennek az adatbázisnak folyamatban lévő kategória-kötege (amíg van, új nem indul: ugyanazok a cikkek mennének ki). */
     static boolean varKoteg(SharedPreferences sp, String cel) {
         for (Map<String, Object> k : KotegWorker.lista(sp)) {
-            if ("kat".equals(KotegWorker.s(k.get("fajta"))) && KotegWorker.fut(k) && (cel == null || cel.equals(KotegWorker.s(k.get("cel"))))) {
+            if (KotegWorker.kat(k) && KotegWorker.fut(k) && (cel == null || cel.equals(KotegWorker.s(k.get("cel"))))) {
                 return true;
             }
         }
@@ -318,7 +343,7 @@ public final class KategoriaAI {
     }
 
     /** Legfeljebb „darab” cikk elküldése kötegekben. Visszaadja: {elküldött cikk, köteg}. */
-    public static long[] kuld(Context ctx, String cel, String path, List<Kategoria.Kat> katok, long darab, boolean csakBiz,
+    public static long[] kuld(Context ctx, String cel, String path, List<Kategoria.Kat> katok, long darab, boolean csakBiz, int mit,
                               Tartalom.Beallitas b, Tartalom.Halozat h, double arBe, double arKi, SharedPreferences sp, Figyelo f) throws Exception {
         if (varKoteg(sp, cel)) {
             throw new IllegalStateException("Ennek az adatbázisnak már van feldolgozás alatt lévő kötege – várd meg, amíg elkészül");
@@ -346,7 +371,7 @@ public final class KategoriaAI {
                     while (keres < KOTEG_KERES && kuldve + cikk < darab && !leall) {
                         int kell = (int) Math.min(EGY_KERES, darab - kuldve - cikk);
                         while (puffer.size() < kell && !vege) {
-                            List<Cikk> l = olvas(d, "id < " + utolso + " AND " + FELT, SORREND_UJ, 2000);
+                            List<Cikk> l = olvas(d, "id < " + utolso + " AND " + FELT, SORREND_UJ, 2000, mit);
                             vege = l.isEmpty();
                             for (Cikk c : l) {
                                 utolso = c.id;
@@ -385,7 +410,7 @@ public final class KategoriaAI {
                 File cf = Koteg.ctxFajlja(mappa, info.id);
                 Koteg.torol(cf);
                 boolean atnevezve = idk.renameTo(cf);
-                KotegWorker.ujKoteg(ctx, info, cel, path, b.modell, arBe, arKi, cikk, "kat");
+                KotegWorker.ujKoteg(ctx, info, cel, path, b.modell, arBe, arKi, cikk, "kat" + mit);
                 kuldve += cikk;
                 koteg++;
                 NaploFajl.ir(NaploFajl.mappa(path), "tartalom", System.currentTimeMillis(), TartalomSzolgaltatas.TARTALOM_FEJLEC,
@@ -454,6 +479,7 @@ public final class KategoriaAI {
         long ki = 0;
         long kesz = 0;
         long ossz = 0;
+        long valaszolt = 0;
         for (List<String> u : idk.values()) {
             ossz += u.size();
         }
@@ -474,6 +500,7 @@ public final class KategoriaAI {
                 }
                 be += t.be;
                 ki += t.ki;
+                valaszolt += u.size();
                 String[] e = ertelmez(t.szoveg, u.size(), katok);
                 for (int i = 0; i < e.length; i++) {
                     if (e[i] != null) {
@@ -493,7 +520,8 @@ public final class KategoriaAI {
         long mikro = Tartalom.koltsegMikro(be, ki, KotegWorker.d(k.get("arBe")), KotegWorker.d(k.get("arKi"))) / 2;       // fél ár
         TartalomSzolgaltatas.Stat.hozzaad(0, 0, be, ki, mikro);
         TartalomSzolgaltatas.Stat.ment(sp);
-        atlagMent(sp, be, ki, kesz);
+        String fj = KotegWorker.s(k.get("fajta"));
+        atlagMent(sp, cel, fj.length() > 3 ? fj.charAt(3) - '0' : 0, be, ki, valaszolt);
         k.put("statusz", "feldolgozva");
         k.put("kesz", kesz);
         k.put("hibas", 0L);

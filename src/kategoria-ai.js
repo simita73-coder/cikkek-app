@@ -1,5 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════════════════
-// Cikkek – 🤖 BESOROLÁS AI-VAL (v1.22) a ⚙️ 🗂 fülön: a Claude a cím és a webcím alapján, csak a zárt listáról választ;
+// Cikkek – 🤖 BESOROLÁS AI-VAL (v1.22) a ⚙️ 🗂 fülön: a Claude a cím, a webcím és
+// (v1.22.1, választhatóan) a címkék és a tartalom alapján, csak a zárt listáról választ;
 // tartalom nem készül. Egyszerre egy kiválasztott adatbázis, a beírt darabszámig (a legújabbtól visszafelé).
 //   🧪 próba: 500 véletlen cikk azonnal, a kulcsszavas és az AI-s eredmény egymás mellett; beírás csak kérésre
 //   ▶ éles:  kötegben (fél ár); az eredményt a KotegWorker negyedóránként nézi és írja be, bezárt appnál is
@@ -9,9 +10,11 @@ import { katLista } from './kategoria-ful.js';
 import { MODELLEK, dollar } from './tartalom-ful.js';
 
 // amíg nincs mért fogyasztás: óvatos becslés (token / cikk, 50 cikk egy kérésben, a listával együtt)
-const ALAP_BE = 140, ALAP_KI = 20;
+// – adatbázisonként és fokozatonként: a hr.db-ben alig van tartalom, a bm / hb cikkeinek nagy részénél van
+const ALAP_BE = { hr: [140, 143, 148], bm: [140, 175, 310], hb: [140, 175, 310] }, ALAP_KI = 20;
 const PROBA_DB = 500, LEPES = 1000, MAX_DB = 1000000;
 const arSz = m => (m == null ? 'ismeretlen ár' : m < 1000 ? '< $0,001' : dollar(m));
+const MIT_NEV = ['cím', 'cím + címkék', 'cím + címkék + tartalom'];
 const pad = n => String(n).padStart(2, '0');
 const mikor = ms => { const d = new Date(ms); return ms ? `${d.getMonth() + 1}.${pad(d.getDate())}. ${pad(d.getHours())}:${pad(d.getMinutes())}` : '–'; };
 
@@ -42,10 +45,13 @@ export function createKategoriaAi(env) {
     const a = sajat()[m]; if (a && a.length === 2) return a.map(Number);
     const x = MODELLEK.claude.find(y => y.m === m); return x ? [x.be, x.ki] : null;
   }
+  // mit kapjon meg az AI: 0 = csak cím · 1 = + címkék · 2 = + címkék és tartalom
+  const mit = () => { const n = Number(lsGet('ck_kai_mit', '1')); return [0, 1, 2].includes(n) ? n : 1; };
+  const mert = () => { const a = all && all.atlag && all.atlag[db + mit()]; const x = a ? String(a).split('|').map(Number) : []; return x.length === 2 && x[0] > 0 ? x : null; };
   /** Becsült ár mikrodollárban; koteg = fél ár. null: nem ismert a modell ára. */
   function becsles(n, koteg) {
     const a = ar(modell()); if (!a) return null;
-    const be = (all && all.be) || ALAP_BE, ki = (all && all.ki) || ALAP_KI;
+    const [be, ki] = mert() || [(ALAP_BE[db] || ALAP_BE.hr)[mit()], ALAP_KI];
     return n * (be * a[0] + ki * a[1]) / (koteg ? 2 : 1);
   }
 
@@ -61,6 +67,8 @@ export function createKategoriaAi(env) {
     $('kai-modell').innerHTML = modellek().map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
     $('kai-modell').value = modell();
     const a = all || {}, fut = !!a.fut, var_ = env.var(db), var2 = kotegek().some(k => futKoteg(k) && k.cel === db);
+    document.querySelectorAll('#kai-mit [data-kaim]').forEach(b => b.classList.toggle('on', Number(b.dataset.kaim) === mit()));
+    $('kai-mit-info').textContent = ['A legolcsóbb, de a cím néha félrevezető.', 'A címkék röviden a lényeget adják. Ahol nincs címke, de van tartalom, ott a tartalom elejét kapja meg.', 'A legpontosabb alap, de a legdrágább is: az összefoglaló eleje is kimegy.'][mit()];
     paintBecsles();
     $('kai-proba').disabled = fut; $('kai-indit').disabled = fut || var2;
     $('kai-indit').textContent = var2 ? '⏳ Már dolgozik ezen egy köteg' : '▶ Indítás';
@@ -81,11 +89,12 @@ export function createKategoriaAi(env) {
     if (!n) { $('kai-becs').textContent = `⚠️ Írj be egy számot 1 és ${fmt(MAX_DB)} között`; return; }
     const m = v == null ? n : Math.min(n, v), b = becsles(m, true);
     $('kai-becs').innerHTML = `Becslés: <b>${fmt(m)}</b> cikk ≈ <b>${esc(arSz(b))}</b> · próba ≈ ${esc(arSz(becsles(PROBA_DB, false)))}` +
-      `<br><small>${all && all.be ? 'A mért fogyasztás alapján.' : 'Előzetes becslés – a próba után a mért fogyasztással számol.'}</small>`;
+      `<br><small>${mert() ? 'A mért fogyasztás alapján.' : 'Előzetes becslés – a próba után a mért fogyasztással számol.'}</small>`;
   }
 
   // ── beállítások ──
   $('kai-db').addEventListener('click', e => { const b = e.target.closest('[data-kai]'); if (b) { db = b.dataset.kai; lsSet('ck_kai_db', db); uzenet = ''; paint(); } });
+  $('kai-mit').addEventListener('click', e => { const b = e.target.closest('[data-kaim]'); if (b) { lsSet('ck_kai_mit', b.dataset.kaim); paint(); } });
   $('kai-modell').onchange = () => { lsSet('ck_kai_modell', $('kai-modell').value); paint(); };
   $('kai-biz').onchange = () => { lsSet('ck_kai_biz', $('kai-biz').checked ? '1' : '0'); };
   const darabMent = () => { const n = darab(); if (n) lsSet('ck_kai_darab', String(n)); paintBecsles(); };
@@ -104,7 +113,7 @@ export function createKategoriaAi(env) {
     if (!openDbs().includes(db)) { toast('⚠️ Nincs megnyitva az adatbázis', 3000); return; }
     uzenet = ''; uzHiba = false;
     try {
-      await NATIVE.kategoriaAiIndit({ db, path: getPath(db), lista: env.listaUt(), modell: modell(), arBe: a[0], arKi: a[1], bizonytalan: $('kai-biz').checked, ...o });
+      await NATIVE.kategoriaAiIndit({ db, path: getPath(db), lista: env.listaUt(), modell: modell(), arBe: a[0], arKi: a[1], bizonytalan: $('kai-biz').checked, mit: mit(), ...o });
       all = { ...(all || {}), fut: true, most: '' }; paint();
     } catch (e) { uzenet = '❌ ' + errText(e); uzHiba = true; paint(); }
   }
@@ -116,7 +125,7 @@ export function createKategoriaAi(env) {
     const n = darab(); if (!n) { toast('⚠️ Írd be, hány cikket soroljon be', 3000); return; }
     const v = env.var(db), m = v == null ? n : Math.min(n, v), b = becsles(m, true);
     if (!m) { toast('Nincs olyan cikk, amit az AI még nem látott', 3000); return; }
-    if (!confirm(`🤖 ${fmt(m)} cikk besorolása AI-val\n\nAdatbázis: ${DB_FILES[db]}\nModell: ${modell()}\nBecsült ár: ${arSz(b)}${$('kai-biz').checked ? '\nCsak a bizonytalan cikkek' : ''}\n\nIndulhat?`)) return;
+    if (!confirm(`🤖 ${fmt(m)} cikk besorolása AI-val\n\nAdatbázis: ${DB_FILES[db]}\nModell: ${modell()}\nAmit megkap: ${MIT_NEV[mit()]}\nBecsült ár: ${arSz(b)}${$('kai-biz').checked ? '\nCsak a bizonytalan cikkek' : ''}\n\nIndulhat?`)) return;
     indit({ proba: false, darab: n });
   };
   $('kai-stop').onclick = () => { NATIVE.kategoriaAiLeallit().catch(() => {}); toast('⏹ Megáll – ami már elment kötegben, az elkészül', 3000); };
@@ -161,13 +170,13 @@ export function createKategoriaAi(env) {
   function paintProba() {
     const db_ = { ugyanaz: 0, reszben: 0, mas: 0, nincs: 0 };
     for (const s of proba.sorok) db_[s.t = probaTipus(s)]++;
-    $('kai-p-info').innerHTML = `${esc(DB_FILES[proba.db] || proba.db)} · ${esc(proba.modell)} · ${fmt(proba.sorok.length)} cikk · ${dollar(proba.mikro)}${proba.beirva ? ' · ✅ beírva' : ''}` +
+    $('kai-p-info').innerHTML = `${esc(DB_FILES[proba.db] || proba.db)} · ${esc(proba.modell)} · ${MIT_NEV[proba.mit || 0]} · ${fmt(proba.sorok.length)} cikk · ${dollar(proba.mikro)}${proba.beirva ? ' · ✅ beírva' : ''}` +
       (proba.hiba ? `<br>⚠️ Félbeszakadt: ${esc(proba.hiba)}` : '') +
       `<br>Ugyanaz: <b>${fmt(db_.ugyanaz)}</b> · részben más: <b>${fmt(db_.reszben)}</b> · egészen más: <b>${fmt(db_.mas)}</b> · az AI nem adott: <b>${fmt(db_.nincs)}</b>`;
     document.querySelectorAll('#kai-p-nezet [data-kpn]').forEach(b => b.classList.toggle('on', b.dataset.kpn === nezet));
     const l = proba.sorok.filter(s => nezet === 'mind' || (nezet === 'mas' ? s.t === 'mas' : s.t !== 'ugyanaz'));
     const nev = (k, ures) => esc(katLista(k).join(', ')) || `<i>${ures}</i>`;
-    $('kai-p-lista').innerHTML = l.length ? l.map((s, i) => `<div class="kai-sor" data-url="${esc(s.url)}"><div class="kai-c">${i + 1}. ${esc(s.cim)}</div><div class="kai-r">🔎 ${nev(s.regi, 'nincs')}</div><div class="kai-u">🤖 ${s.uj === '?' ? '<i>nem adott érvényes választ</i>' : nev(s.uj, 'egyik sem illik')}</div></div>`).join('') : '<div class="info">Ebben a nézetben nincs cikk.</div>';
+    $('kai-p-lista').innerHTML = l.length ? l.map((s, i) => `<div class="kai-sor" data-url="${esc(s.url)}"><div class="kai-c">${i + 1}. ${esc(s.cim)}</div>${s.cimkek ? `<div class="kai-r">🏷 ${esc(s.cimkek)}</div>` : s.tartalom ? '<div class="kai-r">📝 a tartalom eleje alapján</div>' : ''}<div class="kai-r">🔎 ${nev(s.regi, 'nincs')}</div><div class="kai-u">🤖 ${s.uj === '?' ? '<i>nem adott érvényes választ</i>' : nev(s.uj, 'egyik sem illik')}</div></div>`).join('') : '<div class="info">Ebben a nézetben nincs cikk.</div>';
     $('kai-p-beir').disabled = !!proba.beirva; $('kai-p-beir').textContent = proba.beirva ? '✅ Beírva' : '💾 Beírom az AI-sat';
   }
   $('kai-eredm').onclick = nyitProba;

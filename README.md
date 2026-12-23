@@ -341,6 +341,10 @@ v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, ker
 
 ## Verziók
 
+- **v1.22.1** – 🤖 AI-besorolás: választható, mit kapjon meg az AI – csak a címet, a címet + címkéket (alap; címke nélküli
+  cikknél a tartalom elejét), vagy a címet + címkéket + tartalmat; a becslés és a mért fogyasztás adatbázisonként és
+  fokozatonként külön. 💳 Egyenleg (⚙️ 🧠 AI-beállítások): gombok a Claude, az OpenAI és a Gemini számlázási oldalához; a
+  linkek a `Norbi/Cikkek/szamlazas.txt` fájlban (soronként „Név = webcím”), az appban is szerkeszthetők.
 - **v1.22** – 🤖 **besorolás AI-val** (⚙️ 🗂 Kategória fül; `KategoriaAI.java`, `src/kategoria-ai.js`): a Claude a cím és a webcím
   alapján, csak a `kategoriak.txt` listájáról választ (tartalom nem készül). Egyszerre egy adatbázis, a beírt darabszámig
   (−/+ ezresével), kérhetően csak a bizonytalan cikkek; előtte árbecslés. 🧪 Próba 500 véletlen cikken: a kulcsszavas és az
