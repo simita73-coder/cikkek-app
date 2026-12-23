@@ -22,6 +22,7 @@ export const unionClean = (a, b, cmap) => normalizeTags([...splitTags(a), ...spl
 const DEC_PRIO = { torolni: 3, olvasni: 2, menteni: 1, '': 0 };
 const STATE_COLS = ['decision', 'decided_by', 'decided_at', 'reason'];
 const AI_COLS = ['ai_decision', 'ai_score', 'ai_reason', 'ai_detail'];
+const KAT_RANG = { en: 4, ai: 3, szo: 2, '-': 1, '': 0 };
 const CONTENT_AI = ['category', 'tags', 'note', 'orig_title', 'pub_date', 'ai_status', 'ai_date'];
 
 /** Két sor egyesítése. a: az elsődleges oldal, b: a másik (objektumok a DATA_COLS mezőivel). */
@@ -47,6 +48,9 @@ export function resolveRows(a, b, cmap) {
   const okA = nz(a.ai_status) === 'OK', okB = nz(b.ai_status) === 'OK';
   if ((okB && !okA) || (okA && okB && nz(b.ai_date) > nz(a.ai_date))) { for (const c of CONTENT_AI) rec[c] = b[c]; }
   else if (!okA && !okB) rec.note = mergeNote(a.note, b.note);
+  // v1.21: a kategória együtt mozog azzal, hogy ki adta: te > AI > kulcsszó > nem talált > nem vizsgált
+  const katB = (KAT_RANG[nz(b.kat_ki)] || 0) > (KAT_RANG[nz(a.kat_ki)] || 0);
+  rec.kat = nz(katB ? b.kat : a.kat); rec.kat_ki = nz(katB ? b.kat_ki : a.kat_ki);
   rec.custom_tags = unionClean(a.custom_tags, b.custom_tags, cmap);
   rec.updated_at = nz(a.updated_at) > nz(b.updated_at) ? nz(a.updated_at) : nz(b.updated_at);
   return rec;
@@ -58,7 +62,7 @@ const SCAN = 3000;
 
 export function createMerge(env) {
   const { $, NATIVE, toast, fmt, esc, errText, showModal, lsSet, lsDel, pad, defaultDir } = env;
-  const st = { dir: '', file: 'bm.db', previewKey: null, running: false, cmap: {}, cmapPath: null };
+  const st = { dir: '', file: 'bm.db', previewKey: null, running: false, cmap: {}, cmapPath: null, hianyzik: new Set() };
   const db = () => env.activeDb();
   const qRows = async (sql, params = []) => (await NATIVE.query({ db: db(), sql, params })).rows || [];
   const qVal = async (sql, params = []) => { const r = await qRows(sql, params); return r.length ? r[0][0] : null; };
@@ -84,6 +88,7 @@ export function createMerge(env) {
     if (!(await hasTable(ATT, 'bookmarks'))) throw new Error('A másik fájlban nincs „bookmarks” tábla');
     const cols = (await qRows(`PRAGMA ${ATT}.table_info(bookmarks)`)).map(r => r[1]);
     if (!cols.includes('uid') || !cols.includes('decision')) throw new Error('A másik fájl még a régi felépítésű – előbb alakítsd át a DB Kezelővel (🔄 Cikkek átalakítás)');
+    st.hianyzik = new Set(['kat', 'kat_ki'].filter(c => !cols.includes(c)));
     let kind = '';
     try { kind = nz(await qVal(`SELECT v FROM ${ATT}.meta WHERE k = 'kind'`)); } catch { /* nincs meta */ }
     const latott = await hasTable(ATT, 'latott');
@@ -109,7 +114,9 @@ export function createMerge(env) {
   }
 
   const ONLY_B = `NOT EXISTS (SELECT 1 FROM main.bookmarks m WHERE m.uid = x.uid) AND NOT EXISTS (SELECT 1 FROM main.latott l WHERE l.uid = x.uid)`;
-  const DIFF = DATA_COLS.filter(c => c !== 'updated_at' && c !== 'sent_at').map(c => `COALESCE(m.${c}, '') <> COALESCE(x.${c}, '')`).join(' OR ');
+  // v1.21: egy régebbi fájlban még nincs kat / kat_ki oszlop – olyankor üresnek számít, és nem számít eltérésnek
+  const xCol = c => (st.hianyzik.has(c) ? "''" : 'x.' + c);
+  const DIFF = () => DATA_COLS.filter(c => c !== 'updated_at' && c !== 'sent_at' && !st.hianyzik.has(c)).map(c => `COALESCE(m.${c}, '') <> COALESCE(x.${c}, '')`).join(' OR ');
 
   async function preview() {
     const o = await checkOther();
@@ -117,7 +124,7 @@ export function createMerge(env) {
     const nB = await qVal(`SELECT COUNT(*) FROM ${ATT}.bookmarks`);
     const onlyB = await qVal(`SELECT COUNT(*) FROM ${ATT}.bookmarks x WHERE ${ONLY_B}`);
     const both = await qVal(`SELECT COUNT(*) FROM main.bookmarks m JOIN ${ATT}.bookmarks x ON x.uid = m.uid`);
-    const diff = await qVal(`SELECT COUNT(*) FROM main.bookmarks m JOIN ${ATT}.bookmarks x ON x.uid = m.uid WHERE ${DIFF}`);
+    const diff = await qVal(`SELECT COUNT(*) FROM main.bookmarks m JOIN ${ATT}.bookmarks x ON x.uid = m.uid WHERE ${DIFF()}`);
     const skipped = await qVal(`SELECT COUNT(*) FROM ${ATT}.bookmarks x WHERE NOT EXISTS (SELECT 1 FROM main.bookmarks m WHERE m.uid = x.uid) AND EXISTS (SELECT 1 FROM main.latott l WHERE l.uid = x.uid)`);
     let gone = 0, newLat = 0;
     if (o.latott) {
@@ -156,9 +163,9 @@ export function createMerge(env) {
       // 2) közös, eltérő cikkek
       let last = -1, seen = 0;
       for (;;) {
-        const rows = await qRows(`SELECT m.id, ${cols.map(c => 'm.' + c).join(', ')}, ${cols.map(c => 'x.' + c).join(', ')}
+        const rows = await qRows(`SELECT m.id, ${cols.map(c => 'm.' + c).join(', ')}, ${cols.map(xCol).join(', ')}
           FROM main.bookmarks m JOIN ${ATT}.bookmarks x ON x.uid = m.uid
-          WHERE m.id > ${Math.trunc(last)} AND (${DIFF}) ORDER BY m.id LIMIT ${CHUNK}`);
+          WHERE m.id > ${Math.trunc(last)} AND (${DIFF()}) ORDER BY m.id LIMIT ${CHUNK}`);
         if (!rows.length) break;
         const ops = [];
         for (const r of rows) {
@@ -179,7 +186,7 @@ export function createMerge(env) {
       log(`  közös cikk frissítve: ${fmt(res.updated)}`, 2);
       // 3) csak a másikban lévő cikkek
       const n0 = await qVal('SELECT COUNT(*) FROM main.bookmarks');
-      await run(`INSERT INTO main.bookmarks (${cols.join(', ')}) SELECT ${cols.map(c => 'x.' + c).join(', ')} FROM ${ATT}.bookmarks x WHERE ${ONLY_B} ORDER BY x.id`);
+      await run(`INSERT INTO main.bookmarks (${cols.join(', ')}) SELECT ${cols.map(xCol).join(', ')} FROM ${ATT}.bookmarks x WHERE ${ONLY_B} ORDER BY x.id`);
       res.inserted = (await qVal('SELECT COUNT(*) FROM main.bookmarks')) - n0;
       log(`  új cikk a másik fájlból: ${fmt(res.inserted)}`);
       // 4) minden sor címkéinek egységesítése

@@ -210,7 +210,9 @@ public class GyujtoWorker extends Worker {
                 pragma(db, "PRAGMA journal_mode=DELETE");      // Mega-mappa: ne maradjon -wal/-shm fájl
                 db.execSQL("CREATE TABLE IF NOT EXISTS fetch_log (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT, feed_name TEXT, count INTEGER)");
                 final String addDate = Gyujto.most("yyyy-MM-dd HH:mm");
-                o = Gyujto.futtat(lista, (nev, cikkek) -> mentProbal(db, nev, cikkek, addDate), new Gyujto.Figyelo() {
+                // v1.21: az új cikkek rögtön kategóriát is kapnak (kulcsszavakkal, AI nélkül)
+                final Kategoria.Motor kat = Kategoria.vanOszlop(db) ? Kategoria.motor(new File(hf.getParentFile(), Kategoria.FAJL)) : null;
+                o = Gyujto.futtat(lista, (nev, cikkek) -> mentProbal(db, nev, cikkek, addDate, kat), new Gyujto.Figyelo() {
                     @Override
                     public void halad(int i, int n, String nev) {
                         sp.edit().putString("allapot", i + "/" + n + " · " + nev).apply();
@@ -278,10 +280,10 @@ public class GyujtoWorker extends Worker {
     }
 
     /** Ha az app épp ír a hr.db-be (zárolás), legfeljebb 6-szor újrapróbálja 2 mp-enként. */
-    private static int mentProbal(SQLiteDatabase db, String nev, List<Gyujto.Cikk> cikkek, String addDate) throws Exception {
+    private static int mentProbal(SQLiteDatabase db, String nev, List<Gyujto.Cikk> cikkek, String addDate, Kategoria.Motor kat) throws Exception {
         for (int prob = 0; ; prob++) {
             try {
-                return ment(db, nev, cikkek, addDate);
+                return ment(db, nev, cikkek, addDate, kat);
             } catch (SQLiteDatabaseLockedException e) {
                 if (prob >= 5) {
                     throw e;
@@ -292,15 +294,15 @@ public class GyujtoWorker extends Worker {
     }
 
     /** Egy forrás cikkei egy tranzakcióban + a fetch_log sora. Visszaadja az új cikkek számát. */
-    private static int ment(SQLiteDatabase db, String nev, List<Gyujto.Cikk> cikkek, String addDate) {
+    private static int ment(SQLiteDatabase db, String nev, List<Gyujto.Cikk> cikkek, String addDate, Kategoria.Motor kat) {
         int uj = 0;
         String most = Gyujto.most("yyyy-MM-dd HH:mm:ss");
         db.beginTransaction();
         try {
             if (!cikkek.isEmpty()) {
                 SQLiteStatement st = db.compileStatement(
-                        "INSERT OR IGNORE INTO bookmarks (uid, url, title, source, domain, add_date, pub_date, origin, updated_at) "
-                        + "SELECT ?, ?, ?, ?, ?, ?, ?, 'hr', ? WHERE NOT EXISTS (SELECT 1 FROM latott WHERE uid = ?)");
+                        "INSERT OR IGNORE INTO bookmarks (uid, url, title, source, domain, add_date, pub_date, origin, updated_at" + (kat == null ? "" : ", kat, kat_ki") + ") "
+                        + "SELECT ?, ?, ?, ?, ?, ?, ?, 'hr', ?" + (kat == null ? "" : ", ?, ?") + " WHERE NOT EXISTS (SELECT 1 FROM latott WHERE uid = ?)");
                 try {
                     for (Gyujto.Cikk c : cikkek) {
                         String url = Gyujto.alias(c.url);           // v1.12: domain-álnév (pl. borsonline.origo.hu → www.borsonline.hu)
@@ -314,7 +316,12 @@ public class GyujtoWorker extends Worker {
                         st.bindString(6, addDate);
                         st.bindString(7, c.pubDatum);
                         st.bindString(8, most);
-                        st.bindString(9, uid);
+                        if (kat != null) {
+                            String[] k = Kategoria.egy(kat, c.cim, "", c.rovat, url);
+                            st.bindString(9, k[0]);
+                            st.bindString(10, k[1]);
+                        }
+                        st.bindString(kat == null ? 9 : 11, uid);
                         uj += st.executeUpdateDelete();
                     }
                 } finally {

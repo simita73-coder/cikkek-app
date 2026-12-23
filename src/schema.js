@@ -1,4 +1,4 @@
-// Cikkek – a közös adatbázis-felépítés (1. sémaverzió). A laptopos cikkek_schema.py pontos mása:
+// Cikkek – a közös adatbázis-felépítés (1. sémaverzió). A laptopos cikkek_schema.py mása (+ v1.21: kat, kat_ki):
 // ugyanaz a tábla, ugyanaz az URL-normalizálás és ugyanaz a cikk-azonosító (uid).
 
 export const SCHEMA_VERSION = 1;
@@ -33,6 +33,8 @@ export const COLUMNS = [
   ['ai_detail', "TEXT DEFAULT ''"],
   ['sent_at', "TEXT DEFAULT ''"],
   ['updated_at', "TEXT DEFAULT ''"],
+  ['kat', "TEXT DEFAULT ''"],             // v1.21: 🗂 kategóriák: „|Történelem|Régészet|” (legfeljebb 3)
+  ['kat_ki', "TEXT DEFAULT ''"],          // v1.21: ki adta: en | ai | szo | - | '' (lásd kategoria-ful.js)
 ];
 export const COLS = COLUMNS.map(c => c[0]);
 export const DATA_COLS = COLS.filter(c => c !== 'id');

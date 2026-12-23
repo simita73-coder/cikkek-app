@@ -15,7 +15,9 @@ import { ALAP_FEEDS } from './alap-feeds.js';
 import { createMhtml, mhtmlOsszegzes } from './mhtml.js';
 import { createMhtmlTomeg } from './mhtml-tomeg.js';
 import { createMhtmlTanito } from './mhtml-tanito.js';
-import { DATA_COLS, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
+import { createKategoriaTab, katLista } from './kategoria-ful.js';
+import { ALAP_KATEGORIAK } from './alap-kategoriak.js';
+import { COLUMNS, DATA_COLS, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
 import pkg from '../package.json';
 
 // Saját natív plugin (android-extra/CikkPlugin.java). A __MOCK_CK__ csak az automatikus tesztekhez van.
@@ -50,8 +52,8 @@ const DBS = { hr: { open: false, size: 0, kind: '' }, bm: { open: false, size: 0
 let act = 'hr';                                // az aktív (megjelenített) adatbázis
 let allIds = [], idx = 0, cur = null;          // a lista csak azonosítókat tárol, a cikk külön töltődik
 let viewMode = 'all';                          // all | prot | saved | read | del | ai
-const flt = { sel: new Set(), excl: false, onlyNew: false };
-const fltActive = () => flt.sel.size > 0 || flt.onlyNew;
+const flt = { sel: new Set(), excl: false, onlyNew: false, kat: new Set(), katExcl: false };      // v1.21: kat = 🗂 kategóriák ('' = nincs)
+const fltActive = () => flt.sel.size > 0 || flt.kat.size > 0 || flt.onlyNew;
 // ❓ Hiányzó adat szűrő: melyik adat hiányzik (f), VAGY / ÉS (and)
 // v1.13: inv = fordítva (csak ahol MEGVAN) · koteg = csak a kötegben várók · fresh = a legfrissebb tartalom elöl
 const miss = { f: new Set(), and: false, inv: false, koteg: false, fresh: false };
@@ -160,6 +162,8 @@ async function ensureSchema(db) {
   const cols = (await q(db, 'PRAGMA table_info(bookmarks)')).map(r => r[1]);
   if (!cols.length) throw new Error('nincs „bookmarks” tábla – ez nem a Cikkek felépítésű fájl');
   if (!cols.includes('uid') || !cols.includes('decision')) throw new Error('még a régi felépítésű – alakítsd át a DB Kezelővel (🔄 Cikkek átalakítás)');
+  // v1.21: az új oszlopok (kat, kat_ki) a meglévő fájlokba is bekerülnek – az adatokhoz nem nyúl
+  for (const [c, t] of COLUMNS) if (['kat', 'kat_ki'].includes(c) && !cols.includes(c)) await exec(db, `ALTER TABLE bookmarks ADD COLUMN ${c} ${t}`);
   for (const sql of schemaSql('main')) await exec(db, sql);
   // (a régi „kimeno” táblát v1.3 óta nem hozzuk létre: a tartalma a naplóba költözik – naplo.migrateKimeno)
   await exec(db, 'CREATE TABLE IF NOT EXISTS valtozott (uid TEXT PRIMARY KEY)');
@@ -261,6 +265,7 @@ async function openAll(quiet) {
     }
   }
   $('db-status-info').innerHTML = lines.map(esc).join('<br>');
+  if (openDbs().length) await katTab.betolt();        // v1.21: 🗂 a lista (első alkalommal létrejön a kategoriak.txt)
   const open = openDbs();
   if (!open.length) {
     setDbLabel('Nincs megnyitott adatbázis');
@@ -710,6 +715,7 @@ function refreshTab(tab) {
   else if (tab === 'csere') { /* v1.8: csak az összevonás maradt – nincs mit frissíteni */ }
   else if (tab === 'triage' || tab === 'aibe') triageTab.refresh();
   else if (tab === 'gyujtes') gyujtoTab.refresh();
+  else if (tab === 'kat') katTab.refresh();
   else if (tab === 'tartalom') tartalomTab.refresh();
 }
 // egy művelet után: a látható fül frissül (a többi a megnyitásakor)
@@ -824,6 +830,11 @@ function baseWhere(withMode = true, missD = miss) {
     where.push(`COALESCE(${rovatCol()}, '') ${flt.excl ? 'NOT IN' : 'IN'} (${list.map(() => '?').join(',')})`);
     params.push(...list);
   }
+  if (flt.kat.size) {
+    const list = [...flt.kat];
+    where.push((flt.katExcl ? 'NOT ' : '') + '(' + list.map(k => (k ? "instr(COALESCE(kat, ''), ?) > 0" : "COALESCE(kat, '') = ''")).join(' OR ') + ')');
+    params.push(...list.filter(Boolean).map(k => `|${k}|`));
+  }
   if (flt.onlyNew && viewMode === 'all') where.push("COALESCE(decision, '') = ''");
   const mc = missClause(missD);
   if (mc) {
@@ -880,7 +891,7 @@ async function loadRecords(focusId) {
 }
 
 const REC_COLS = ['id', 'uid', 'url', 'title', 'domain', 'category', 'tags', 'custom_tags', 'note', 'add_date', 'source', 'orig_title', 'pub_date', 'ai_status',
-  'decision', 'protected', 'decided_by', 'decided_at', 'reason', 'ai_decision', 'ai_score', 'ai_reason', 'ai_detail', 'status', 'origin', 'updated_at'];
+  'decision', 'protected', 'decided_by', 'decided_at', 'reason', 'ai_decision', 'ai_score', 'ai_reason', 'ai_detail', 'status', 'origin', 'updated_at', 'kat', 'kat_ki'];
 async function getRecord(id, db = act) {
   const rows = await q(db, `SELECT ${REC_COLS.join(', ')} FROM bookmarks WHERE id = ${rid(id)}`);
   if (!rows.length) return null;
@@ -973,7 +984,7 @@ const sugIcon = d => (d === 'torolni' ? '<span class="sg del">🗑</span>' : d =
 function paintCard(r) {
   refreshOpenBtn(r);
   $('card-content').style.display = 'block'; $('empty-state').style.display = 'none';
-  const rov = r.db === 'hr' ? (r.source || r.domain) : (r.category || r.source || r.domain);
+  const rov = r.source || r.domain;                  // v1.21: a (régi) kategória helyett a 🗂 kategóriák látszanak
   $('card-domain').textContent = (rov || '–').toUpperCase();
   $('card-date').textContent = (r.pub_date || r.add_date || '–').slice(0, 10);
 
@@ -984,6 +995,8 @@ function paintCard(r) {
   if (r.decision === 'torolni') si += (si ? ' ' : '') + '🗑';
   $('card-status-icons').textContent = si;
 
+  const kl = katLista(r.kat);                        // v1.21: 🗂 kategóriák – koppintásra szerkeszthető
+  $('card-kat').innerHTML = kl.length ? kl.map(k => `<span class="kat-chip on">${esc(k)}</span>`).join('') : '<span class="kat-chip">🗂 nincs kategória</span>';
   const tagsEl = $('card-tags');
   const tl = String(r.custom_tags || '').split(',').map(t => t.trim()).filter(Boolean);
   if (tl.length) { tagsEl.innerHTML = tl.map(t => `<span class="tag-chip">${esc(t)}</span>`).join(''); tagsEl.style.display = 'flex'; }
@@ -993,10 +1006,9 @@ function paintCard(r) {
   // AI-tartalom: kategória, összefoglaló, AI-címkék
   const aiEl = $('card-ai');
   const aiOk = r.ai_status === 'OK' || (r.db !== 'hr' && (r.note || r.tags));
-  if (aiOk && (r.note || (r.category && r.db === 'hr'))) {
+  if (aiOk && r.note) {
     // v1.2: az AI címkéi a címkék között vannak (felül), itt már nem külön
-    aiEl.innerHTML = (r.category && r.db === 'hr' ? `<div class="ai-cat">📂 ${esc(r.category)}</div>` : '') +
-      (r.note ? `<div class="ai-note">${esc(r.note)}</div>` : '');
+    aiEl.innerHTML = `<div class="ai-note">${esc(r.note)}</div>`;
     aiEl.style.display = 'block';
   } else if (r.ai_status && String(r.ai_status).startsWith('HIBA')) {
     aiEl.innerHTML = `<div class="ai-err">⚠ Nincs AI-összefoglaló: ${esc(String(r.ai_status).slice(5).trim())}</div>`;
@@ -1092,13 +1104,14 @@ Object.entries(modeBtnMap).forEach(([m, id]) => { if (m !== 'ai') $(id).onclick 
 
 // ── rovat szűrő ─────────────────────────────────────────────────────────────────
 let rovatRows = [], rovatDraft = new Set(), rovatSortAz = lsGet('ck_rovat_sort') === 'az';
+let rovatNezet = 'rovat', katKomb = [];         // v1.21: 📁 rovat | 🗂 kat · katKomb: [[kategóriák], db, új] – egy cikk több kategóriában is lehet
 function paintRovatBtn() {
-  const b = $('btn-rovat'), n = flt.sel.size;
+  const b = $('btn-rovat'), n = flt.sel.size + flt.kat.size;
   b.textContent = '📁' + (n ? n : (flt.onlyNew ? '●' : ''));
-  b.className = 'nb' + (!fltActive() ? '' : flt.excl && n ? ' on-amber' : ' on');
+  b.className = 'nb' + (!fltActive() ? '' : (flt.excl && flt.sel.size) || (flt.katExcl && flt.kat.size) ? ' on-amber' : ' on');
 }
-function clearRovat() { flt.sel.clear(); flt.excl = false; flt.onlyNew = false; paintRovatBtn(); }
-function rovatLabel(src) { return src === '' ? '(nincs rovat)' : src; }
+function clearRovat() { flt.sel.clear(); flt.excl = false; flt.onlyNew = false; flt.kat.clear(); flt.katExcl = false; paintRovatBtn(); }
+function rovatLabel(src) { return src === '' ? (rovatNezet === 'kat' ? '(nincs kategória)' : '(nincs rovat)') : src; }
 function renderRovatList() {
   const needle = $('rovat-search').value.trim().toLocaleLowerCase('hu');
   const rows = rovatRows.filter(r => !needle || rovatLabel(r.src).toLocaleLowerCase('hu').includes(needle));
@@ -1109,50 +1122,70 @@ function renderRovatList() {
       `<span class="rv-box"><input type="checkbox" class="rv-chk"${rovatDraft.has(r.src) ? ' checked' : ''}></span>` +
       `<span class="rv-name">${esc(rovatLabel(r.src))}</span>` +
       `<span class="rovat-count">${fmt(r.n)}${showNew ? ` · 🟢${fmt(r.fresh)}` : ''}</span></div>`).join('')
-    : '<div class="rovat-item"><span>Nincs ilyen rovat.</span></div>';
+    : `<div class="rovat-item"><span>${rovatNezet === 'kat' ? 'Nincs ilyen kategória.' : 'Nincs ilyen rovat.'}</span></div>`;
   paintRovatSum();
 }
 function paintRovatSum() {
-  const picked = rovatRows.filter(r => rovatDraft.has(r.src));
-  const tot = rovatRows.reduce((s, r) => s + r.n, 0), totNew = rovatRows.reduce((s, r) => s + r.fresh, 0);
+  const kat = rovatNezet === 'kat', mi = kat ? 'kategória' : 'rovat';
+  const alap = kat ? katKomb.map(([l, n, fresh]) => ({ l, n, fresh })) : rovatRows;
+  const picked = kat ? alap.filter(x => x.l.some(k => rovatDraft.has(k))) : rovatRows.filter(r => rovatDraft.has(r.src));
+  const tot = alap.reduce((s, r) => s + r.n, 0), totNew = alap.reduce((s, r) => s + r.fresh, 0);
   const sel = picked.reduce((s, r) => s + r.n, 0), selNew = picked.reduce((s, r) => s + r.fresh, 0);
   const excl = $('rovat-excl').checked, onlyNew = $('rovat-new').checked && viewMode === 'all';
   const n = rovatDraft.size;
   const cnt = n ? (excl ? tot - sel : sel) : tot, cntNew = n ? (excl ? totNew - selNew : selNew) : totNew;
   const shown = onlyNew ? cntNew : cnt;
-  $('rovat-sum').textContent = (n ? `${n} rovat ${excl ? 'kivéve' : 'kijelölve'}` : 'Minden rovat') + ` → ${fmt(shown)} cikk` + (viewMode === 'all' && !onlyNew ? ` (ebből új: ${fmt(cntNew)})` : '');
+  $('rovat-sum').textContent = (n ? `${n} ${mi} ${excl ? 'kivéve' : 'kijelölve'}` : 'Minden ' + mi) + ` → ${fmt(shown)} cikk` + (viewMode === 'all' && !onlyNew ? ` (ebből új: ${fmt(cntNew)})` : '');
   $('rovat-apply').textContent = n ? `✔ Alkalmaz (${n})` : '✔ Alkalmaz';
   $('rovat-sort-n').className = 'rv-sort' + (rovatSortAz ? '' : ' on');
   $('rovat-sort-az').className = 'rv-sort' + (rovatSortAz ? ' on' : '');
 }
 $('btn-rovat').onclick = async () => {
   if (!DBS[act].open) { toast('⚠️ Nincs megnyitott adatbázis'); return; }
-  rovatDraft = new Set(flt.sel);
-  $('rovat-excl').checked = flt.excl; $('rovat-new').checked = flt.onlyNew;
+  $('rovat-new').checked = flt.onlyNew;
+  // v1.21: 🗂 kategória vagy 📁 rovat – fájlonként a legutóbb használt nyílik meg
+  await rovatMutat(flt.kat.size ? 'kat' : flt.sel.size ? 'rovat' : lsGet('ck_rovat_nezet_' + act, act === 'hr' ? 'rovat' : 'kat'));
+};
+$('rovat-nezet').addEventListener('click', e => { const b = e.target.closest('[data-rn]'); if (b && b.dataset.rn !== rovatNezet) { lsSet('ck_rovat_nezet_' + act, b.dataset.rn); rovatMutat(b.dataset.rn); } });
+let rovatTok = 0;
+async function rovatMutat(nezet) {
+  const tok = ++rovatTok;
+  rovatNezet = nezet;
+  const kat = nezet === 'kat';
+  document.querySelectorAll('#rovat-nezet [data-rn]').forEach(b => b.classList.toggle('on', b.dataset.rn === nezet));
+  $('rovat-nezet-r').textContent = act === 'hr' ? '📁 Rovat' : '📁 Régi kategória';
+  rovatDraft = new Set(kat ? flt.kat : flt.sel);
+  $('rovat-excl').checked = kat ? flt.katExcl : flt.excl;
   $('rovat-new-row').style.display = viewMode === 'all' ? '' : 'none';
-  $('rovat-title').textContent = act === 'hr' ? '📁 Rovat szűrő' : '📁 Kategória szűrő';
+  $('rovat-title').textContent = kat ? '🗂 Kategória szűrő' : act === 'hr' ? '📁 Rovat szűrő' : '📁 Régi kategória szűrő';
   $('rovat-search').value = '';
   $('rovat-list').innerHTML = '<div class="rovat-item"><span>Betöltés…</span></div>';
   $('rovat-sum').textContent = '';
   showModal('rovat-modal-overlay');
   try {
-    const w = baseWhere(true);
     const mw = viewMode === 'ai' ? aiWhere() : { where: [MODE_SQL[viewMode]], params: [] };
-    const rows = await q(act, `SELECT COALESCE(${rovatCol()}, ''), COUNT(*), SUM(CASE WHEN COALESCE(decision, '') = '' THEN 1 ELSE 0 END) FROM bookmarks WHERE ${mw.where.join(' AND ')} GROUP BY 1`, mw.params);
-    void w;
-    rovatRows = rows.map(([src, n, fresh]) => ({ src: String(src), n: n || 0, fresh: fresh || 0 }));
+    const rows = await q(act, `SELECT COALESCE(${kat ? 'kat' : rovatCol()}, ''), COUNT(*), SUM(CASE WHEN COALESCE(decision, '') = '' THEN 1 ELSE 0 END) FROM bookmarks WHERE ${mw.where.join(' AND ')} GROUP BY 1`, mw.params);
+    if (tok !== rovatTok) return;
+    if (kat) {
+      katKomb = rows.map(([k, n, fresh]) => { const l = katLista(k); return [l.length ? l : [''], n || 0, fresh || 0]; });
+      const m = new Map();
+      for (const [l, n, fresh] of katKomb) for (const k of l) { const x = m.get(k) || { src: k, n: 0, fresh: 0 }; x.n += n; x.fresh += fresh; m.set(k, x); }
+      rovatRows = [...m.values()];
+    } else rovatRows = rows.map(([src, n, fresh]) => ({ src: String(src), n: n || 0, fresh: fresh || 0 }));
     renderRovatList();
   } catch (e) { $('rovat-list').innerHTML = `<div class="rovat-item"><span>❌ ${esc(errText(e))}</span></div>`; }
-};
+}
 async function applyRovat(sel) {
-  flt.sel = new Set(sel); flt.excl = $('rovat-excl').checked; flt.onlyNew = $('rovat-new').checked;
+  if (rovatNezet === 'kat') { flt.kat = new Set(sel); flt.katExcl = $('rovat-excl').checked; }
+  else { flt.sel = new Set(sel); flt.excl = $('rovat-excl').checked; }
+  flt.onlyNew = $('rovat-new').checked;
   closeModal('rovat-modal-overlay');
   paintRovatBtn();
   await loadRecords();
   if (fltActive()) {
-    const names = [...flt.sel].map(rovatLabel);
-    const what = names.length === 0 ? '🟢 csak új' : names.length <= 2 ? names.join(', ') : `${names.length} rovat`;
-    toast(`📁 ${flt.excl && names.length ? 'Kivéve: ' : ''}${what} – ${fmt(allIds.length)} cikk`, 2500);
+    const resz = (jel, l, ki, ures, mi) => (l.length ? `${jel} ${ki ? 'Kivéve: ' : ''}${l.length <= 2 ? l.map(x => x || ures).join(', ') : `${l.length} ${mi}`}` : '');
+    const what = [resz('📁', [...flt.sel], flt.excl, '(nincs rovat)', 'rovat'), resz('🗂', [...flt.kat], flt.katExcl, '(nincs kategória)', 'kategória')].filter(Boolean).join(' + ') || '🟢 csak új';
+    toast(`${what} – ${fmt(allIds.length)} cikk`, 2500);
   } else toast('📁 Minden rovat', 1800);
 }
 $('rovat-list').addEventListener('click', e => {
@@ -1171,7 +1204,7 @@ $('rovat-new').addEventListener('change', paintRovatSum);
 $('rovat-sort-n').onclick = () => { rovatSortAz = false; lsSet('ck_rovat_sort', 'n'); renderRovatList(); };
 $('rovat-sort-az').onclick = () => { rovatSortAz = true; lsSet('ck_rovat_sort', 'az'); renderRovatList(); };
 $('rovat-apply').onclick = () => applyRovat(rovatDraft);
-$('rovat-clear').onclick = () => { rovatDraft = new Set(); $('rovat-excl').checked = false; $('rovat-new').checked = false; applyRovat([]); };
+$('rovat-clear').onclick = () => { rovatDraft = new Set(); $('rovat-excl').checked = false; $('rovat-new').checked = false; clearRovat(); applyRovat([]); };
 
 // ── ❓ hiányzó adat szűrő ────────────────────────────────────────────────────────
 let missSumTok = 0;
@@ -1803,6 +1836,8 @@ $('exp-run-btn').onclick = async () => {
         if (it.reason) { sets.push('reason = ?'); params.push(it.reason); }
         const merged = tags ? unionTags(ex.tags, tags) : ex.tags;
         if (merged !== ex.tags) { sets.push('custom_tags = ?'); params.push(merged); }
+        // v1.21: a te (✋) vagy az AI (🤖) kategóriája átmegy; a BM-ben kézzel adottat nem írja felül
+        if (['en', 'ai'].includes(it.kat_ki)) { const H = `COALESCE(kat_ki, '') = 'en'`; sets.push(`kat = CASE WHEN ${H} THEN kat ELSE ? END`, `kat_ki = CASE WHEN ${H} THEN kat_ki ELSE ? END`); params.push(it.kat || '', it.kat_ki); }
         if (it.ai_status === 'OK') for (const c of ['category', 'tags', 'note', 'orig_title', 'pub_date', 'ai_status', 'ai_date']) { if (it[c]) { sets.push(`${c} = COALESCE(NULLIF(${c}, ''), ?)`); params.push(it[c]); } }
         params.push(it.uid);
         ops.push({ sql: `UPDATE bookmarks SET ${sets.join(', ')} WHERE uid = ?`, params });
@@ -1861,42 +1896,93 @@ async function guessSource(url, db) {
   }
   return '';
 }
-let shareDup = null, shareChecking = false;
+// v1.20.2: ha a cikk már megvan, a döntés / védelem / indoklás a MEGLÉVŐ cikkre kerül (nem jön létre második példány)
+let shareDup = null, shareChecking = false, shareKitoltve = '';
 const shareDb = () => $('share-db').value;
+function paintShare() {
+  const m = !!shareDup;
+  $('share-cim').textContent = m ? '📌 Meglévő cikk – döntés' : '➕ Cikk hozzáadása';
+  $('share-uj').style.display = m ? 'none' : '';
+  $('share-del-row').style.display = m ? '' : 'none';
+  $('share-open-btn').style.display = m ? '' : 'none';
+  if (!m && $('share-del').checked) $('share-marked').checked = true;       // új cikket törölni nincs értelme
+  $('share-save-btn').textContent = m ? '💾 Döntés mentése a meglévő cikkre' : `💾 Hozzáadás: ${DB_FILES[shareDb()]}`;
+}
 async function checkShareDup() {
   const url = $('share-url').value.trim();
   const box = $('share-dup'), btn = $('share-save-btn');
   box.style.display = 'none'; shareDup = null;
-  if (!/^https?:\/\//i.test(url)) { btn.disabled = false; return; }
+  if (!/^https?:\/\//i.test(url)) { btn.disabled = false; paintShare(); return; }
   shareChecking = true; btn.disabled = true;
   const my = url, db = shareDb();
+  const elavult = () => $('share-url').value.trim() !== my || shareDb() !== db;
   try {
     const uid = makeUid(url);
-    const rows = await q(db, 'SELECT title, decision FROM bookmarks WHERE uid = ?', [uid]);
-    if ($('share-url').value.trim() !== my) return;
-    if (rows.length) {
-      shareDup = { title: rows[0][0] || '', decision: rows[0][1] || '' };
-      box.className = 'box no';
-      box.textContent = `⛔ Ez a cikk már szerepel a ${DB_FILES[db]}-ben${shareDup.decision ? ` (${DEC_LABEL[shareDup.decision] || shareDup.decision})` : ''}: ${shareDup.title.slice(0, 80)}\nNem adom hozzá újra.`;
+    const rows = await q(db, "SELECT id, COALESCE(NULLIF(orig_title, ''), title, '') FROM bookmarks WHERE uid = ?", [uid]);
+    const rec = rows.length ? await getRecord(rows[0][0], db) : null;
+    if (elavult()) return;
+    if (rec) {
+      shareDup = rec;
+      box.className = 'box';
+      box.textContent = `📌 Már megvan a ${DB_FILES[db]}-ben:\n${String(rows[0][1]).slice(0, 160)}\n`
+        + `Most: ${DEC_LABEL[rec.decision] || (rec.decision ? rec.decision : 'még eldöntetlen')}${rec.protected ? ' · 🛡 védett' : ''}`;
       box.style.display = '';
+      if (shareKitoltve !== db + uid) {                                      // a mostani állapot az űrlapba (egyszer)
+        shareKitoltve = db + uid;
+        const m = { menteni: 'share-marked', olvasni: 'share-reading', torolni: 'share-del' }[rec.decision];
+        if (m) $(m).checked = true;
+        if (rec.protected) $('share-prot').checked = true;
+        if (!$('share-reason').value.trim()) $('share-reason').value = rec.reason || '';
+      }
     } else {
       const other = openDbs().filter(k => k !== db);
       for (const k of other) {
         const r2 = await q(k, 'SELECT title FROM bookmarks WHERE uid = ?', [uid]).catch(() => []);
-        if (r2.length) { box.className = 'box'; box.textContent = `ℹ️ A ${DB_FILES[k]}-ben már megvan: ${String(r2[0][0] || '').slice(0, 80)}`; box.style.display = ''; break; }
+        if (elavult()) return;
+        if (r2.length) { box.className = 'box'; box.textContent = `ℹ️ A ${DB_FILES[k]}-ben már megvan: ${String(r2[0][0] || '').slice(0, 80)}\nHa azon döntenél, fent válaszd ki a ${DB_FILES[k]}-t.`; box.style.display = ''; break; }
       }
       const gone = await qVal(db, 'SELECT deleted_at FROM latott WHERE uid = ?', [uid]).catch(() => null);
+      if (elavult()) return;
       if (gone != null && box.style.display === 'none') {
         box.className = 'box'; box.textContent = `ℹ️ Ezt a cikket korábban (${gone || '?'}) véglegesen törölted. Hozzáadhatod, ha mégis kell.`; box.style.display = '';
       }
     }
   } catch { /* nem végzetes: az ellenőrzés nélkül is menthető */ }
-  finally { if ($('share-url').value.trim() === my) { shareChecking = false; btn.disabled = !!shareDup; } }
+  finally { if (!elavult()) { shareChecking = false; btn.disabled = false; paintShare(); } }
 }
+/** A döntés, a védelem és az indoklás mentése a meglévő cikkre – a helyed a listában marad, ↩-vel visszavonható. */
+async function shareMeglevo() {
+  const r = shareDup, prot = $('share-prot').checked ? 1 : 0, reason = $('share-reason').value.trim();
+  const decision = $('share-del').checked ? 'torolni' : $('share-reading').checked ? 'olvasni' : 'menteni';
+  if (decision === 'torolni' && prot) { toast('⚠️ Védett cikk nem törölhető – vedd le a 🛡 jelölést', 3500); return; }
+  if (busy) return;
+  busy = true;
+  try {
+    const upd = { protected: prot, reason };
+    if (r.decision !== decision || r.decided_by !== 'en') Object.assign(upd, { decision, decided_by: 'en', decided_at: tsNow() });
+    await saveState(r, upd);
+    if (r.db === act) lastAction = { type: 'state', snap: snapOf(r) };
+    closeModal('share-modal-overlay');
+    toast(`✅ Mentve a meglévő cikkre: ${DEC_LABEL[decision]}${prot ? ' · 🛡' : ''}`, 3000);
+    scheduleStats(0);
+    await frissitKartya(r);
+  } catch (e) { toast('❌ ' + errText(e), 5000); }
+  finally { busy = false; }
+}
+async function shareMutat(db, id) {
+  scheduleStats(0); clearRovat();
+  $('search-input').value = ''; $('search-clear').style.display = 'none';
+  if (db !== act) { act = db; lsSet('ck_act', act); paintDbSwitch(); }
+  await setMode('all', id);
+}
+$('share-open-btn').onclick = async () => {
+  const r = shareDup; if (!r) return;
+  closeModal('share-modal-overlay');
+  try { await shareMutat(r.db, r.id); } catch (e) { toast('❌ ' + errText(e), 4000); }
+};
 let shareUrlTimer = null;
 $('share-url').addEventListener('input', () => { clearTimeout(shareUrlTimer); shareUrlTimer = setTimeout(checkShareDup, 400); });
 $('share-db').addEventListener('change', async () => {
-  $('share-save-btn').textContent = `💾 Hozzáadás: ${DB_FILES[shareDb()]}`;
   await checkShareDup();
   const g = await guessSource($('share-url').value.trim(), shareDb()).catch(() => '');
   if (g) $('share-source').value = g;
@@ -1909,10 +1995,14 @@ async function handleShared(d) {
   const sel = $('share-db');
   sel.innerHTML = openDbs().map(k => `<option value="${k}">${DB_NAMES[k]} – ${DB_FILES[k]}</option>`).join('');
   sel.value = DBS.hr.open ? 'hr' : act;
-  $('share-save-btn').textContent = `💾 Hozzáadás: ${DB_FILES[shareDb()]}`;
+  // v1.20.2: ha a cikk csak egy másik megnyitott fájlban van meg (pl. hb.db), azt ajánlja fel
+  try {
+    const uid = makeUid(p.url), sorrend = [sel.value, ...openDbs().filter(k => k !== sel.value)];
+    for (const k of sorrend) if (await qVal(k, 'SELECT COUNT(*) FROM bookmarks WHERE uid = ?', [uid])) { sel.value = k; break; }
+  } catch { /* marad az alap */ }
   $('share-url').value = p.url; $('share-title').value = p.title; $('share-reason').value = '';
   $('share-source').value = NO_SOURCE; $('share-marked').checked = true; $('share-reading').checked = false; $('share-prot').checked = false;
-  $('share-dup').style.display = 'none'; shareDup = null;
+  $('share-dup').style.display = 'none'; shareDup = null; shareKitoltve = ''; paintShare();
   showModal('share-modal-overlay');
   await checkShareDup();
   try {
@@ -1925,7 +2015,7 @@ $('share-save-btn').onclick = async () => {
   const db = shareDb();
   if (!/^https?:\/\//i.test(url)) { toast('⚠️ Érvénytelen webcím'); return; }
   if (shareChecking) { toast('Ellenőrzés folyamatban…'); return; }
-  if (shareDup) { toast('⛔ Ez a cikk már megvan', 3000); return; }
+  if (shareDup) { await shareMeglevo(); return; }
   if (!title) { toast('⚠️ A cím nem lehet üres'); return; }
   if (!DBS[db] || !DBS[db].open) { toast('⚠️ Az adatbázis nincs megnyitva'); return; }
   const decision = $('share-reading').checked ? 'olvasni' : 'menteni';
@@ -1936,10 +2026,11 @@ $('share-save-btn').onclick = async () => {
   const uid = makeUid(url);
   try {
     const again = await qVal(db, 'SELECT COUNT(*) FROM bookmarks WHERE uid = ?', [uid]);
-    if (again) { checkShareDup(); toast('⛔ Ez a cikk már megvan', 3000); return; }
+    if (again) { await checkShareDup(); toast('📌 Ez a cikk időközben bekerült – a döntés rá menthető', 3000); return; }
     const rec = { uid, url, title, domain: domainOf(url), add_date: date, origin: 'share', status: db === 'hr' ? '' : 'Megosztás (telefon)',
       decision, decided_by: 'en', decided_at: now, reason, protected: prot, updated_at: now };
     if (db === 'hr') rec.source = rov; else rec.category = rov;
+    Object.assign(rec, await katTab.egy(rec));          // v1.21: 🗂 kategória a kulcsszavak alapján
     const cols = Object.keys(rec);
     await run(db, `INSERT INTO bookmarks (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map(c => rec[c]));
     await run(db, 'DELETE FROM latott WHERE uid = ?', [uid]);
@@ -1947,11 +2038,8 @@ $('share-save-btn').onclick = async () => {
     const row = await qVal(db, 'SELECT id FROM bookmarks WHERE uid = ?', [uid]);
     closeModal('share-modal-overlay');
     toast(`✅ Hozzáadva (${decision === 'olvasni' ? '📖' : '💙'}) – ${DB_FILES[db]}`, 3000);
-    lastAction = null; scheduleStats(0); allTagsCache = null;
-    clearRovat();
-    $('search-input').value = ''; $('search-clear').style.display = 'none';
-    if (db !== act) { act = db; lsSet('ck_act', act); paintDbSwitch(); }
-    await setMode('all', row);
+    lastAction = null; allTagsCache = null;
+    await shareMutat(db, row);
   } catch (e) { toast('❌ ' + errText(e), 5000); }
 };
 window.__ckShare = handleShared;
@@ -1980,6 +2068,24 @@ const naploTab = createNaploTab({
   onSizes: () => paintDbSwitch(),
 });
 const setTabs = createSettingsTabs({ $, lsGet, lsSet, onShow: refreshTab });
+
+// ── 🗂 kategóriák (⚙️ 🗂 fül + a kártya választója) – lásd kategoria-ful.js és android-extra/Kategoria.java ──
+const katTab = createKategoriaTab({
+  $, NATIVE, toast, fmt, esc, errText, getPath, openDbs, act: () => act, DB_FILES, DB_NAMES, alap: ALAP_KATEGORIAK, showModal, closeModal,
+  isTabVisible: () => $('settings-modal-overlay').classList.contains('show') && setTabs.current() === 'kat',
+  onValtozas: () => { const r = currentRec(); if (r) frissitKartya(r); },
+  ment: async (r, k) => { await saveState(r, k); await frissitKartya(r); },
+  // egy kategória cikkei a főoldalon ('' = nincs kategória)
+  mutat: async (db, kat) => {
+    closeModal('settings-modal-overlay');
+    if (db !== act) { lastAction = null; act = db; lsSet('ck_act', act); paintDbSwitch(); }
+    clearRovat(); flt.kat = new Set([kat]); paintRovatBtn();
+    keresFold = false; $('search-input').value = ''; $('search-clear').style.display = 'none';
+    await setMode('all');
+    toast(`🗂 ${kat || 'Nincs kategória'} – ${fmt(allIds.length)} cikk`, 2500);
+  },
+});
+$('card-kat').onclick = () => katTab.valaszto(currentRec());
 
 // ── 📡 Hír-Radar gyűjtés (⚙️ 📡 Gyűjtés fül) – lásd gyujto-ful.js és android-extra/Gyujto*.java ──
 const gyujtoTab = createGyujtoTab({

@@ -1,4 +1,4 @@
-# Cikkek – v1.20
+# Cikkek – v1.21
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -63,7 +63,7 @@ A régi mappák (Hir-Radar, BM) maradnak, amíg minden rendben nem találtatik.
 
 ## Gombok
 
-- Felső sor: ⚙️ beállítások · ↩ visszavonás · ⬇/⬆ dátum · 🔀 véletlen · 📁 rovat (BM-nél kategória) · ❓ hiányzó adat
+- Felső sor: ⚙️ beállítások · ↩ visszavonás · ⬇/⬆ dátum · 🔀 véletlen · 📁 rovat / 🗂 kategória · ❓ hiányzó adat
 - ❓ Hiányzó adat szűrő: nincs címke / nincs AI jegyzet / nincs cím (vagy csak az URL) / nincs dátum (vagy 1900, 1970) /
   nincs rovat; VAGY / ÉS. Az épp kiválasztott módra rakódik rá; a törlésre jelölteket csak a 🗑 módban mutatja.
   v1.13: 🔁 Fordítva kapcsoló – „csak ahol MEGVAN” (Van címke / Van tartalom / …; a ❓ gomb ilyenkor a saját,
@@ -341,6 +341,16 @@ v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, ker
 
 ## Verziók
 
+- **v1.21** – 🗂 **kategóriák**: zárt lista (59 szó, 8 csoportban), egy cikk legfeljebb 3-at kap. A lista a
+  `Norbi/Cikkek/kategoriak.txt` fájlban van; csak a felhasználó bővíti (⚙️ 🗂 Kategória fül: darabszámok, ➕ új, ✏️ szerkesztés,
+  átnevezés, 🔀 összevonás, 🗑 törlés – minden cikken átíródik). 🔎 Besorolás AI nélkül, kulcsszavakkal (cím, címkék, régi
+  kategória, webcím; `Kategoria.java`), a gyűjtött és a megosztott új cikkeknél magától. A kártyán a kategóriák koppintásra
+  módosíthatók (✋ – ezt semmi nem írja felül). A 📁 szűrőben 🗂 Kategória / 📁 Rovat nézet, a kettő együtt is szűr, „nincs
+  kategória” is választható. Új oszlopok mindhárom fájlban: `kat` („|Történelem|Régészet|”), `kat_ki` (en / ai / szo / -).
+  A régi „Fő - Al” kategória az adatbázisban marad, de a kártyán már nem látszik.
+- **v1.20.2** – megosztás: ha a cikk már megvan, a 💙 / 📖 / 🗑, a 🛡 és az indoklás a **meglévő cikkre** menthető (nem jön létre
+  második példány; a cím, a címkék és a tartalom nem változik; a mostani döntés előtöltve); 👁 Megnyitom a cikket az appban;
+  ha a cikk csak a bm.db-ben vagy a hb.db-ben van meg, azt a fájlt választja ki.
 - **v1.20.1** – a 👁 szúrópróba-lista: sorszám a címek előtt (a szint helyett); 🎨 Kinézet → 👁 Szúrópróba-lista: a címre,
   a webcímre és a tartalomra külön betűméret (px), sortávolság és hexa szín, csíkozott sorok, elválasztó vonal (szín, vastagság),
   előnézettel (`ck_szp_stilus`).

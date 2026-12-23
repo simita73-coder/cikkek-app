@@ -1997,6 +1997,133 @@ public class CikkPlugin extends Plugin {
         }, "szabaly-javaslat").start();
     }
 
+    // ══════════════════════════════════════════════════════════════════════════
+    // v1.21: 🗂 KATEGÓRIÁK (a mag: Kategoria)
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /** A hívásban átadott, létező adatbázisfájlok: {hr, bm, hb} → útvonal. */
+    private static Map<String, String> katFajlok(PluginCall call) {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        for (String k : new String[] {"hr", "bm", "hb"}) {
+            String p = call.getString(k);
+            if (p != null && !p.isEmpty() && new File(p).isFile()) {
+                m.put(k, p);
+            }
+        }
+        return m;
+    }
+
+    private void katEsemeny(String tipus, JSObject o) {
+        try {
+            o.put("tipus", tipus);
+            notifyListeners("kategoria", o);
+        } catch (Exception ignored) {
+            // az app közben bezárult
+        }
+    }
+
+    /** 🔎 Kulcsszavas besorolás a háttérben ({hr, bm, hb: útvonal, lista, mind}); események: kategoria / halad, vege. */
+    @PluginMethod
+    public void kategoriaIndit(PluginCall call) {
+        if (Kategoria.fut()) {
+            call.reject("Már fut egy besorolás");
+            return;
+        }
+        final Map<String, String> fajlok = katFajlok(call);
+        final Kategoria.Motor m = Kategoria.motor(new File(call.getString("lista", "")));
+        final boolean mind = Boolean.TRUE.equals(call.getBoolean("mind", false));
+        if (m == null) {
+            call.reject("A kategória-lista (" + Kategoria.FAJL + ") nem olvasható");
+            return;
+        }
+        new Thread(() -> {
+            JSObject v = new JSObject();
+            long t0 = System.currentTimeMillis();
+            try {
+                long[] r = Kategoria.futtat(fajlok, m, mind, (db, kesz, ossz, talalt) -> {
+                    JSObject h = new JSObject();
+                    h.put("db", db);
+                    h.put("kesz", kesz);
+                    h.put("ossz", ossz);
+                    h.put("talalt", talalt);
+                    katEsemeny("halad", h);
+                });
+                v.put("vizsgalt", r[0]);
+                v.put("talalt", r[1]);
+                v.put("valtozott", r[2]);
+                v.put("leallitva", r[3] == 1);
+            } catch (Exception e) {
+                v.put("hiba", msg(e));
+            }
+            v.put("ms", System.currentTimeMillis() - t0);
+            katEsemeny("vege", v);
+        }, "kategoria").start();
+        call.resolve(new JSObject());
+    }
+
+    @PluginMethod
+    public void kategoriaLeallit(PluginCall call) {
+        Kategoria.leallit();
+        call.resolve(new JSObject());
+    }
+
+    /** Darabszámok fájlonként: {fut, fajlok: {hr: {"#ossz": …, "Régészet": …}}}. */
+    @PluginMethod
+    public void kategoriaDarab(PluginCall call) {
+        final Map<String, String> fajlok = katFajlok(call);
+        new Thread(() -> {
+            try {
+                JSObject o = new JSObject();
+                for (Map.Entry<String, String> e : fajlok.entrySet()) {
+                    JSObject d = new JSObject();
+                    for (Map.Entry<String, Long> x : Kategoria.darab(e.getValue()).entrySet()) {
+                        d.put(x.getKey(), (long) x.getValue());
+                    }
+                    o.put(e.getKey(), d);
+                }
+                JSObject r = new JSObject();
+                r.put("fut", Kategoria.fut());
+                r.put("fajlok", o);
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject(msg(e));
+            }
+        }, "kategoria-darab").start();
+    }
+
+    /** Átnevezés / összevonás / törlés minden cikken ({hr, bm, hb, regi, uj}). */
+    @PluginMethod
+    public void kategoriaCsere(PluginCall call) {
+        final Map<String, String> fajlok = katFajlok(call);
+        final String regi = call.getString("regi", "");
+        final String uj = call.getString("uj", "");
+        new Thread(() -> {
+            try {
+                JSObject r = new JSObject();
+                r.put("db", Kategoria.csere(fajlok, regi, uj));
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject(msg(e));
+            }
+        }, "kategoria-csere").start();
+    }
+
+    /** Egyetlen cikk kulcsszavas besorolása ({lista, cim, cimkek, regi, url}) → {kat, ki}. */
+    @PluginMethod
+    public void kategoriaEgy(PluginCall call) {
+        try {
+            Kategoria.Motor m = Kategoria.motor(new File(call.getString("lista", "")));
+            String[] k = m == null ? new String[] {"", ""}
+                    : Kategoria.egy(m, call.getString("cim", ""), call.getString("cimkek", ""), call.getString("regi", ""), call.getString("url", ""));
+            JSObject r = new JSObject();
+            r.put("kat", k[0]);
+            r.put("ki", k[1]);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
     /** v1.17: a kijelölt szabályok tömegesen törölhető (kivétel-szó nélküli) cikkei fájlonként ({ids: {hr: "1,2,…"}, db}). */
     @PluginMethod
     public void triageTorolhetok(PluginCall call) {

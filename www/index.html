@@ -133,7 +133,20 @@ body.light .tag-chip{background:#fff}
 .tri-box b{color:var(--txt)}
 .tri-box.ai{border-color:var(--box-border,var(--purple))}
 #card-ai{margin:0 0 12px;padding:10px 12px;background:var(--bg3);border:1px solid var(--box-border,var(--border2));border-left:3px solid var(--purple);border-radius:var(--r2)}
-.ai-cat{font-size:12px;font-weight:600;color:var(--txt2);margin-bottom:6px}
+/* v1.21: 🗂 kategóriák */
+#card-kat{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.kat-chip{background:var(--bg3);border:1px solid var(--border2);color:var(--txt2);border-radius:14px;padding:5px 11px;font-size:12.5px;font-weight:600;line-height:1.2}
+.kat-chip.on{background:var(--blue2);border-color:var(--blue);color:var(--blue)}
+.kat-chips{display:flex;flex-wrap:wrap;gap:8px}
+.kat-chips .kat-chip,#kat-v-kiv .kat-chip{font-size:14px;padding:9px 13px;border-radius:18px}
+#katszerk-modal-overlay .modal-body>*{flex-shrink:0}
+#kat-v-kiv{display:flex;flex-wrap:wrap;gap:8px;min-height:38px;align-items:center}
+.kat-csop{font-size:13px;font-weight:700;color:var(--txt3);margin:12px 0 6px}
+.kat-sor{display:flex;align-items:stretch;border-bottom:1px solid var(--border)}
+.kat-nev{flex:1;min-width:0;display:flex;justify-content:space-between;align-items:center;gap:10px;background:none;border:none;color:var(--txt);font-size:15px;padding:12px 4px;text-align:left}
+.kat-nev b{color:var(--blue);font-weight:600}
+.kat-szerk{width:48px;flex-shrink:0;background:none;border:none;color:var(--txt2);font-size:17px}
+.kat-nev:active,.kat-szerk:active,.kat-chip:active{opacity:.6}
 .ai-note{font-size:14px;line-height:1.55;color:var(--txt);overflow-wrap:break-word}
 .ai-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
 .ai-tag{font-size:11px;color:var(--txt2);border:1px dashed var(--border2);border-radius:4px;padding:2px 7px;white-space:nowrap}
@@ -507,6 +520,7 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
         <span class="mhtml-chip"  id="card-mhtml" style="display:none" title="Van offline (MHTML) mentés – a 📄 gomb nyitja">MHTML</span>
         <span class="card-status-icons" id="card-status-icons"></span>
       </div>
+      <div id="card-kat" title="Kategóriák – koppints a módosításhoz"></div>
       <div id="card-tags" style="display:none"></div>
       <div class="card-title" id="card-title">–</div>
       <div id="card-tri"></div>
@@ -636,6 +650,7 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
   <div class="modal">
     <div class="modal-hdr"><h2 id="rovat-title">📁 Rovat szűrő</h2><button class="modal-close" data-close="rovat-modal-overlay">✕</button></div>
     <div class="modal-sub">
+      <div class="seg" id="rovat-nezet" style="margin-bottom:8px"><button data-rn="kat">🗂 Kategória</button><button data-rn="rovat" id="rovat-nezet-r">📁 Rovat</button></div>
       <div class="row2">
         <input type="search" id="rovat-search" class="txt-input" placeholder="Keresés…" autocapitalize="off" autocomplete="off" spellcheck="false" style="flex:1">
         <button class="rv-sort on" id="rovat-sort-n" title="Darabszám szerint">Db</button>
@@ -653,7 +668,7 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
         <button class="big-btn2" id="rovat-clear" style="flex:1">✨ Mind</button>
         <button class="big-btn" id="rovat-apply" style="flex:2">✔ Alkalmaz</button>
       </div>
-      <div class="info">Névre koppintás: csak az a rovat. Jelölőnégyzettel több is választható, utána ✔ Alkalmaz.</div>
+      <div class="info">Névre koppintás: csak az az egy. Jelölőnégyzettel több is választható, utána ✔ Alkalmaz. A 🗂 és a 📁 együtt is szűr; ✨ Mind: mindkettő kikapcsol.</div>
     </div>
   </div>
 </div>
@@ -672,6 +687,26 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
       <div class="tags-section-label" id="tags-suggest-info" style="display:none"></div>
       <div class="tags-chips" id="tags-suggest"></div>
       <p class="info">Mentéskor a címkék egységes alakra kerülnek (kisbetű, kivéve a betűszavakat; ismétlések és szélső jelek nélkül) – ugyanígy, mint a BM tisztításánál.</p>
+    </div>
+  </div>
+</div>
+
+<!-- 🗂 A CIKK KATEGÓRIÁI (v1.21) -->
+<div class="modal-overlay" id="kat-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2>🗂 A cikk kategóriái</h2><button class="modal-close" data-close="kat-modal-overlay">✕</button></div>
+    <div class="modal-sub">
+      <div id="kat-v-cim" style="font-size:14px;font-weight:600;margin-bottom:4px"></div>
+      <div class="info" id="kat-v-ki" style="margin-bottom:6px"></div>
+      <div id="kat-v-kiv"></div>
+    </div>
+    <div class="modal-body" style="padding-top:0"><div id="kat-v-lista"></div></div>
+    <div class="modal-foot">
+      <div class="row2">
+        <button class="big-btn2" id="kat-v-auto" style="flex:1">🔎 Auto</button>
+        <button class="big-btn" id="kat-v-ment" style="flex:2">💾 Mentés</button>
+      </div>
+      <div class="info">Legfeljebb 3; a sorrend a koppintás sorrendje. Amit te mentesz, azt semmi nem írja felül. A 🔎 a kulcsszavak szerint adja vissza.</div>
     </div>
   </div>
 </div>
@@ -707,6 +742,7 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
       <button class="st-tab" data-tab="tartalom"><span>📝</span><small>Tartalom</small></button>
       <button class="st-tab" data-tab="ai"><span>🤖</span><small>AI</small></button>
       <button class="st-tab" data-tab="triage"><span>🧭</span><small>Triage</small></button>
+      <button class="st-tab" data-tab="kat"><span>🗂</span><small>Kategória</small></button>
       <button class="st-tab" data-tab="mhtml"><span>💾</span><small>MHTML</small></button>
     </div>
     <div class="modal-body" id="settings-body">
@@ -735,6 +771,25 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
           <button class="big-btn2" id="backup-now-btn">💾 Mentés most</button>
         </div>
 
+      </div>
+      <!-- v1.21: 🗂 KATEGÓRIÁK -->
+      <div class="set-page" data-page="kat">
+        <div class="section">
+          <h3>🗂 Kategóriák</h3>
+          <div class="seg" id="kat-db"></div>
+          <div class="box" id="kat-info">–</div>
+          <button class="big-btn" id="kat-uj">🔎 Az új cikkek besorolása</button>
+          <button class="big-btn2" id="kat-mind">🔁 Mindet újra (a ✋ és a 🤖 marad)</button>
+          <div class="box" id="kat-futas" style="display:none"></div>
+          <button class="big-btn2" id="kat-stop" style="display:none">⏹ Megállítás (ami kész, megmarad)</button>
+          <div class="info">AI nélkül, ingyen: a cím, a címkék, a régi kategória és a webcím kulcsszavai alapján, minden megnyitott fájlban. Közben maradj az appban; ha megszakad, a 🔎 onnan folytatja. A gyűjtés új cikkei maguktól kapnak kategóriát.</div>
+        </div>
+        <div class="section">
+          <h3>📋 A lista</h3>
+          <button class="big-btn2" id="kat-ujkat">➕ Új kategória</button>
+          <div class="info">Névre koppintás: a cikkei a főoldalon · ✏️ szerkesztés, átnevezés, összevonás, törlés. A csoportok csak az áttekintéshez vannak.</div>
+          <div id="kat-lista"></div>
+        </div>
       </div>
       <div class="set-page" data-page="mhtml">
         <div class="section">
@@ -1313,25 +1368,29 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
 <!-- MEGOSZTÁS MODAL (URL import) -->
 <div class="modal-overlay" id="share-modal-overlay">
   <div class="modal">
-    <div class="modal-hdr"><h2>➕ Cikk hozzáadása</h2><button class="modal-close" data-close="share-modal-overlay">✕</button></div>
+    <div class="modal-hdr"><h2 id="share-cim">➕ Cikk hozzáadása</h2><button class="modal-close" data-close="share-modal-overlay">✕</button></div>
     <div class="modal-body">
       <div class="field-label">Hova?</div>
       <select id="share-db" class="txt-input"></select>
       <div class="field-label">Webcím</div>
       <input type="text" id="share-url" class="txt-input mono" autocapitalize="off" autocomplete="off" spellcheck="false">
-      <div class="field-label">Cím</div>
-      <input type="text" id="share-title" class="txt-input" autocomplete="off">
-      <div class="field-label">Rovat / kategória</div>
-      <input type="text" id="share-source" class="txt-input" autocomplete="off">
+      <div class="box" id="share-dup" style="display:none;white-space:pre-line"></div>
+      <div id="share-uj">
+        <div class="field-label">Cím</div>
+        <input type="text" id="share-title" class="txt-input" autocomplete="off">
+        <div class="field-label">Rovat / kategória</div>
+        <input type="text" id="share-source" class="txt-input" autocomplete="off">
+      </div>
       <div style="display:flex;flex-direction:column">
         <div class="check-row"><input type="radio" name="share-st" id="share-marked" value="menteni" checked><label for="share-marked">💙 Menteni</label></div>
         <div class="check-row"><input type="radio" name="share-st" id="share-reading" value="olvasni"><label for="share-reading">📖 Olvasni</label></div>
+        <div class="check-row" id="share-del-row" style="display:none"><input type="radio" name="share-st" id="share-del" value="torolni"><label for="share-del">🗑 Törölni</label></div>
         <div class="check-row" style="border-bottom:none"><input type="checkbox" id="share-prot"><label for="share-prot">🛡 Védett</label></div>
       </div>
       <div class="field-label">Miért? (opcionális)</div>
       <textarea id="share-reason" class="txt-input" placeholder="Indoklás…"></textarea>
-      <div class="box no" id="share-dup" style="display:none"></div>
       <button class="big-btn" id="share-save-btn">💾 Hozzáadás</button>
+      <button class="big-btn2" id="share-open-btn" style="display:none">👁 Megnyitom a cikket az appban</button>
       <button class="big-btn2" data-close="share-modal-overlay">Mégse</button>
     </div>
   </div>
@@ -1340,6 +1399,32 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
 <div id="toast"></div>
 
 <!-- 👆 tanító mód panelje (mhtml-tanito.js) – a natív nézet alatt -->
+<!-- 🗂 KATEGÓRIA SZERKESZTÉSE (v1.21) – a beállítások ablaka fölött -->
+<div class="modal-overlay" id="katszerk-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2 id="kat-sz-cim">✏️ Kategória</h2><button class="modal-close" data-close="katszerk-modal-overlay">✕</button></div>
+    <div class="modal-body">
+      <div class="field-label">Név – átnevezéskor minden cikken átíródik</div>
+      <input type="text" id="kat-sz-nev" class="txt-input" autocomplete="off" spellcheck="false">
+      <div class="field-label">Csoport</div>
+      <select id="kat-sz-csop" class="txt-input"></select>
+      <input type="text" id="kat-sz-ujcsop" class="txt-input" placeholder="Az új csoport neve" style="display:none" autocomplete="off">
+      <div class="field-label">Leírás (egy mondat – majd az AI is ezt kapja meg)</div>
+      <textarea id="kat-sz-leiras" class="txt-input" rows="2"></textarea>
+      <div class="field-label">🔎 Kulcsszavak (vesszővel)</div>
+      <textarea id="kat-sz-kulcs" class="txt-input" rows="7" autocapitalize="off" spellcheck="false"></textarea>
+      <div class="info"><b>régész</b> = a szó eleje (régészet, régészek) · <b>=rák</b> = csak a teljes szó · <b>*háború</b> = a szó belsejében is (világháború) · <b>/sport</b> vagy <b>valami.hu</b> = a webcímben · <b>?orosz</b> = gyenge: csak ha más nem illik rá. Az ékezet számít.</div>
+      <div class="check-row"><input type="checkbox" id="kat-sz-tart"><label for="kat-sz-tart">Tartalék: csak akkor kapja meg a cikk, ha más kategória nem illik rá</label></div>
+      <button class="big-btn" id="kat-sz-ment">💾 Mentés</button>
+      <div id="kat-sz-tobbi">
+        <div class="field-label">🔀 Összevonás: ez beolvad a kiválasztottba</div>
+        <div class="row2"><select id="kat-sz-ossze" class="txt-input" style="flex:1"></select><button class="tags-save-btn" id="kat-sz-osszebtn">🔀 Összevonás</button></div>
+        <button class="big-btn danger" id="kat-sz-torol" style="margin-top:12px">🗑 Kategória törlése</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="tanito-panel" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:2147483100;background:var(--bg);border-top:2px solid var(--purple);flex-direction:column;padding:10px 12px;gap:8px;overflow:auto">
   <div style="display:flex;align-items:center;gap:8px"><b style="flex:1">👆 Tanító mód · <span id="tn-domain"></span></b><button class="big-btn2" id="tn-bezar" style="width:auto;margin:0;padding:8px 14px">✖ Bezárás</button></div>
   <div class="info" id="tn-allapot" style="margin:0">⏳ Betöltés…</div>
