@@ -7,6 +7,8 @@
 // és a kártya kategória-választója. A besorolás natív: android-extra/Kategoria.java.
 // ═══════════════════════════════════════════════════════════════════════════════
 
+import { createKategoriaAi } from './kategoria-ai.js';
+
 export const KAT_MAX = 3;
 export const katLista = s => String(s || '').split('|').map(x => x.trim()).filter(Boolean);
 export const katSzoveg = l => (l.length ? '|' + l.join('|') + '|' : '');
@@ -38,7 +40,7 @@ export function kategoriakSzoveg({ fej, lista }) {
 
 /**
  * env: { $, NATIVE, toast, fmt, esc, errText, getPath, openDbs, act, DB_FILES, DB_NAMES, alap, isTabVisible,
- *        showModal, closeModal, onValtozas(), mutat(db, kategória), ment(rec, {kat, kat_ki}), aktualis() }
+ *        lsGet, lsSet, regiVan(db), regiTorol(db), showModal, closeModal, onValtozas(), mutat(db, kategória), ment(rec, {kat, kat_ki}), aktualis() }
  */
 export function createKategoriaTab(env) {
   const { $, NATIVE, toast, fmt, esc, errText, getPath, openDbs, DB_FILES, DB_NAMES } = env;
@@ -50,6 +52,9 @@ export function createKategoriaTab(env) {
   const listaUt = () => String(getPath('hr')).replace(/\/[^/]*$/, '') + '/kategoriak.txt';
   const fajlok = () => Object.fromEntries(openDbs().map(k => [k, getPath(k)]));
   const nincsNativ = () => typeof NATIVE.kategoriaIndit !== 'function';
+  // v1.22: 🤖 besorolás AI-val
+  const ai = createKategoriaAi({ ...env, listaUt, frissit: () => refresh(),
+    var: k => { const d = darab[k]; return d ? Math.max(0, d['#ossz'] - (d['#kesz'] || 0)) : null; } });
 
   // ── a lista ──────────────────────────────────────────────────────────────────
   async function betolt() {
@@ -72,13 +77,13 @@ export function createKategoriaTab(env) {
   async function refresh() {
     await betolt();
     if (!openDbs().includes(nezet)) nezet = env.act();
-    paint();
+    paint(); ai.refresh();
     if (nincsNativ() || !openDbs().length) { $('kat-info').textContent = 'Nincs megnyitott adatbázis.'; return; }
     try {
       const r = await NATIVE.kategoriaDarab(fajlok());
       darab = r.fajlok || {}; fut = !!r.fut;
     } catch (e) { $('kat-info').textContent = '❌ ' + errText(e); return; }
-    paint();
+    paint(); ai.paint();
   }
   function paint() {
     const d = darab[nezet];
@@ -87,6 +92,8 @@ export function createKategoriaTab(env) {
       : `${esc(DB_FILES[nezet])}: <b>${fmt(d['#ossz'])}</b> cikk (a 🗑 jelöltek nélkül)<br>✋ te: <b>${fmt(d['#en'])}</b> · 🤖 AI: <b>${fmt(d['#ai'])}</b> · 🔎 kulcsszó: <b>${fmt(d['#szo'])}</b><br>Még nem vizsgált: <b>${fmt(d['#uj'])}</b>`;
     const ujDb = Object.values(darab).reduce((s, x) => s + (x['#uj'] || 0), 0);
     $('kat-uj').textContent = `🔎 Az új cikkek besorolása (${fmt(ujDb)})`;
+    // 🧹 régi kategóriák: fájlonként, amíg van mit törölni
+    $('kat-regi').innerHTML = openDbs().map(k => env.regiVan(k) ? `<button class="big-btn2" data-kregi="${k}">🧹 ${esc(DB_FILES[k])} – a régi kategóriák törlése</button>` : `<div class="box ok">${esc(DB_FILES[k])}: a régi kategóriák már törölve ✔</div>`).join('');
     $('kat-uj').disabled = fut || !ujDb; $('kat-mind').disabled = fut; $('kat-stop').style.display = fut ? '' : 'none';
     const sor = (nev, n, cim) => `<div class="kat-sor"><button class="kat-nev" data-kmut="${esc(nev)}"><span>${esc(cim || nev)}</span><b>${d ? fmt(n || 0) : '…'}</b></button>` +
       (cim ? '<span class="kat-szerk"></span>' : `<button class="kat-szerk" data-kszerk="${esc(nev)}" title="Szerkesztés">✏️</button>`) + '</div>';
@@ -101,6 +108,18 @@ export function createKategoriaTab(env) {
   $('kat-lista').addEventListener('click', e => {
     const s = e.target.closest('[data-kszerk]'); if (s) { nyitSzerk(s.dataset.kszerk); return; }
     const m = e.target.closest('[data-kmut]'); if (m) env.mutat(nezet, m.dataset.kmut);
+  });
+
+  // ── 🧹 a régi („Fő - Al”) kategóriák törlése ─────────────────────────────────
+  $('kat-regi').addEventListener('click', async e => {
+    const b = e.target.closest('[data-kregi]'); if (!b) return;
+    if (fut) { toast('⚠️ Fut a besorolás – várd meg a végét', 3000); return; }
+    const k = b.dataset.kregi;
+    if (!confirm(`🧹 ${DB_FILES[k]}: a régi kategóriák törlése minden cikkről\n\nAz új 🗂 kategóriák maradnak. Előbb biztonsági mentés készül a Mentes mappába.\n\nA 🔎 kulcsszavas besorolás a régi kategóriát is nézi – ha AI-val is akarsz besorolni, előbb azt érdemes. Mehet a törlés?`)) return;
+    b.disabled = true; b.textContent = '⏳ Mentés és törlés…';
+    try { const n = await env.regiTorol(k); toast(`🧹 ${DB_FILES[k]}: ${fmt(n)} cikk régi kategóriája törölve`, 4000); }
+    catch (x) { toast('❌ ' + errText(x), 6000); }
+    paint(); env.onValtozas();
   });
 
   // ── 🔎 kulcsszavas besorolás ──────────────────────────────────────────────────

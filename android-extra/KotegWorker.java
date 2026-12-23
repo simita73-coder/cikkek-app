@@ -163,6 +163,11 @@ public class KotegWorker extends Worker {
 
     /** Új (elküldött) köteg a listába + az ellenőrzés ütemezése. */
     static void ujKoteg(Context ctx, Koteg.Info info, String cel, String path, String modell, double arBe, double arKi, int db) {
+        ujKoteg(ctx, info, cel, path, modell, arBe, arKi, db, "");
+    }
+
+    /** fajta: "" = tartalom · "kat" = v1.22: 🗂 AI-kategória (KategoriaAI). */
+    static void ujKoteg(Context ctx, Koteg.Info info, String cel, String path, String modell, double arBe, double arKi, int db, String fajta) {
         synchronized (ZAR) {
             SharedPreferences sp = TartalomSzolgaltatas.prefs(ctx);
             List<Map<String, Object>> l = lista(sp);
@@ -184,6 +189,9 @@ public class KotegWorker extends Worker {
             k.put("mikro", 0L);
             k.put("lezarva", 0L);
             k.put("uzenet", "");
+            if (!fajta.isEmpty()) {
+                k.put("fajta", fajta);
+            }
             l.add(0, k);
             listaIr(sp, l);
         }
@@ -239,7 +247,7 @@ public class KotegWorker extends Worker {
                 } catch (Tartalom.LealloHiba e) {
                     if (e.getMessage() != null && e.getMessage().startsWith("A köteg nem található")) {
                         // a köteg eltűnt (lejárt / törölték): a cikkek vissza a sorba
-                        long v = visszaMind(ctx, k);
+                        long v = "kat".equals(s(k.get("fajta"))) ? l(k.get("db")) : visszaMind(ctx, k);
                         k.put("statusz", "hiba");
                         k.put("vissza", v);
                         k.put("lezarva", System.currentTimeMillis());
@@ -261,7 +269,11 @@ public class KotegWorker extends Worker {
                 k.put("uzenet", "");
                 if ("ended".equals(info.statusz)) {
                     try {
-                        beir(ctx, sp, h, kulcs, k, info);
+                        if ("kat".equals(s(k.get("fajta")))) {
+                            KategoriaAI.beir(ctx, sp, h, kulcs, k, info);
+                        } else {
+                            beir(ctx, sp, h, kulcs, k, info);
+                        }
                         lezart++;
                     } catch (Throwable e) {
                         k.put("uzenet", "Az eredmény beírása sikertelen (újra megpróbálja): " + TartalomSzolgaltatas.hibaSzoveg(e));
@@ -307,6 +319,7 @@ public class KotegWorker extends Worker {
         String cel = s(k.get("cel"));
         String path = s(k.get("path"));
         String modell = s(k.get("modell"));
+        TartalomSzolgaltatas.katLista(sp);
         double arBe = d(k.get("arBe"));
         double arKi = d(k.get("arKi"));
         if (path.isEmpty() || !new File(path).isFile()) {
@@ -487,6 +500,9 @@ public class KotegWorker extends Worker {
             st.executeUpdateDelete();
         } finally {
             st.close();
+        }
+        if (e != null) {
+            Kategoria.aiBeir(db, id, e.katok);                  // v1.22: a zárt listáról
         }
         return true;
     }

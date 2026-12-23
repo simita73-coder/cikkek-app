@@ -1457,7 +1457,7 @@ public class CikkPlugin extends Plugin {
                     long mikro = Tartalom.koltsegMikro(e.tokenBe, e.tokenKi, arBe, arKi);
                     TartalomSzolgaltatas.Stat.hozzaad(0, 0, e.tokenBe, e.tokenKi, mikro);
                     r.put("ok", true);
-                    r.put("kategoria", e.kategoria);
+                    r.put("kategoria", TartalomSzolgaltatas.katSzoveg(e));
                     r.put("cimkek", e.cimkek);
                     r.put("osszefoglalo", e.osszefoglalo);
                     r.put("pubDatum", e.pubDatum);
@@ -1579,7 +1579,7 @@ public class CikkPlugin extends Plugin {
                             }
                         }
                         r.put("ok", true);
-                        r.put("kategoria", e.kategoria);
+                        r.put("kategoria", TartalomSzolgaltatas.katSzoveg(e));
                         r.put("cimkek", e.cimkek);
                         r.put("osszefoglalo", e.osszefoglalo);
                         r.put("mikro", mikro);
@@ -2106,6 +2106,151 @@ public class CikkPlugin extends Plugin {
                 call.reject(msg(e));
             }
         }, "kategoria-csere").start();
+    }
+
+    // ── v1.22: 🤖 besorolás AI-val (KategoriaAI) ──
+
+    /** {fut, most, kulcs, be, ki (mért token / cikk, 0 = még nincs), var, kotegek (csak a kategóriásak, JSON), ellenorizve, proba} */
+    private JSObject katAiAllapot() {
+        SharedPreferences sp = TartalomSzolgaltatas.prefs(getContext());
+        JSObject r = new JSObject();
+        r.put("fut", KategoriaAI.fut());
+        r.put("most", KategoriaAI.most());
+        r.put("kulcs", !sp.getString("kulcs_claude", "").trim().isEmpty());
+        r.put("be", (double) sp.getFloat("katAiBe", 0f));
+        r.put("ki", (double) sp.getFloat("katAiKi", 0f));
+        List<Object> l = new ArrayList<>();
+        for (Map<String, Object> k : KotegWorker.lista(sp)) {
+            if ("kat".equals(KotegWorker.s(k.get("fajta")))) {
+                l.add(k);
+            }
+        }
+        r.put("kotegek", Tartalom.Json.ir(l));
+        r.put("ellenorizve", sp.getLong("kotegEllenorizve", 0));
+        r.put("proba", new File(KotegWorker.mappa(getContext()), KategoriaAI.PROBA_FAJL).isFile());
+        return r;
+    }
+
+    @PluginMethod
+    public void kategoriaAiAllapot(PluginCall call) {
+        try {
+            call.resolve(katAiAllapot());
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    /** Indítás a háttérben: {db, path, lista, modell, arBe, arKi, bizonytalan, proba, darab}; események: kategoria / aiHalad, aiVege. */
+    @PluginMethod
+    public void kategoriaAiIndit(PluginCall call) {
+        final Context ctx = getContext();
+        final SharedPreferences sp = TartalomSzolgaltatas.prefs(ctx);
+        final String cel = call.getString("db", "");
+        final String path = call.getString("path", "");
+        final boolean proba = Boolean.TRUE.equals(call.getBoolean("proba", false));
+        final boolean biz = Boolean.TRUE.equals(call.getBoolean("bizonytalan", false));
+        final long darab = Math.round(call.getDouble("darab", 0.0));
+        final double arBe = call.getDouble("arBe", 0.0);
+        final double arKi = call.getDouble("arKi", 0.0);
+        final Tartalom.Beallitas b = new Tartalom.Beallitas();
+        b.ai = "claude";
+        b.modell = call.getString("modell", "");
+        b.kulcs = sp.getString("kulcs_claude", "").trim();
+        final List<Kategoria.Kat> katok;
+        try {
+            katok = Kategoria.beolvas(TriageSzolgaltatas.olvas(new File(call.getString("lista", ""))));
+        } catch (Exception e) {
+            call.reject("A kategória-lista (" + Kategoria.FAJL + ") nem olvasható");
+            return;
+        }
+        if (b.kulcs.isEmpty()) {
+            call.reject("Nincs mentett Claude-kulcs (⚙️ 🧠 AI-beállítások)");
+            return;
+        }
+        if (katok.isEmpty() || b.modell.isEmpty() || !new File(path).isFile() || (!proba && darab < 1)) {
+            call.reject(katok.isEmpty() ? "Üres a kategória-lista" : "Hiányos beállítás (modell, adatbázis vagy darabszám)");
+            return;
+        }
+        try {
+            KategoriaAI.foglal();
+        } catch (IllegalStateException e) {
+            call.reject(e.getMessage());
+            return;
+        }
+        new Thread(() -> {
+            JSObject v = new JSObject();
+            v.put("proba", proba);
+            v.put("db", cel);
+            KategoriaAI.Figyelo f = (sz, kesz, ossz) -> {
+                KategoriaAI.most(sz + ": " + kesz + " / " + ossz);
+                JSObject h = new JSObject();
+                h.put("szoveg", sz);
+                h.put("kesz", kesz);
+                h.put("ossz", ossz);
+                katEsemeny("aiHalad", h);
+            };
+            try {
+                Tartalom.Halozat h = new TartalomSzolgaltatas.AndroidHalozat(ctx);
+                if (proba) {
+                    KategoriaAI.proba(KotegWorker.mappa(ctx), cel, path, katok, biz, b, h, arBe, arKi, sp, f);
+                } else {
+                    long[] r = KategoriaAI.kuld(ctx, cel, path, katok, darab, biz, b, h, arBe, arKi, sp, f);
+                    v.put("kuldve", r[0]);
+                    v.put("koteg", r[1]);
+                }
+            } catch (Throwable e) {
+                v.put("hiba", KategoriaAI.uzenet(e));
+            } finally {
+                KategoriaAI.vege();
+            }
+            katEsemeny("aiVege", v);
+        }, "kategoria-ai").start();
+        call.resolve(new JSObject());
+    }
+
+    @PluginMethod
+    public void kategoriaAiLeallit(PluginCall call) {
+        KategoriaAI.leallit();
+        call.resolve(new JSObject());
+    }
+
+    /** A legutóbbi próba: muvelet = olvas → {json} · beir ({path}) → {db} · torol. */
+    @PluginMethod
+    public void kategoriaAiProba(PluginCall call) {
+        final String mit = call.getString("muvelet", "olvas");
+        final String path = call.getString("path", "");
+        final File mappa = KotegWorker.mappa(getContext());
+        new Thread(() -> {
+            try {
+                File pf = new File(mappa, KategoriaAI.PROBA_FAJL);
+                JSObject r = new JSObject();
+                if ("beir".equals(mit)) {
+                    r.put("db", KategoriaAI.probaBeir(mappa, path));
+                } else if ("torol".equals(mit)) {
+                    Koteg.torol(pf);
+                } else {
+                    r.put("json", pf.isFile() ? TriageSzolgaltatas.olvas(pf) : "");
+                }
+                call.resolve(r);
+            } catch (Throwable e) {
+                call.reject(KategoriaAI.uzenet(e));
+            }
+        }, "kategoria-ai-proba").start();
+    }
+
+    /** 🧹 A régi („Fő - Al”) kategóriák törlése egy fájlból ({path}) → {db}. */
+    @PluginMethod
+    public void kategoriaRegiTorol(PluginCall call) {
+        final String path = call.getString("path", "");
+        new Thread(() -> {
+            try {
+                JSObject r = new JSObject();
+                r.put("db", Kategoria.regiTorol(path));
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject(msg(e));
+            }
+        }, "kategoria-regi").start();
     }
 
     /** Egyetlen cikk kulcsszavas besorolása ({lista, cim, cimkek, regi, url}) → {kat, ki}. */

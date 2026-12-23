@@ -36,6 +36,10 @@ export const COLUMNS = [
   ['kat', "TEXT DEFAULT ''"],             // v1.21: 🗂 kategóriák: „|Történelem|Régészet|” (legfeljebb 3)
   ['kat_ki', "TEXT DEFAULT ''"],          // v1.21: ki adta: en | ai | szo | - | '' (lásd kategoria-ful.js)
 ];
+// v1.22: a Triage által látott kategória – a te (✋) / az AI (🤖) kategóriája, ha van, különben a régi szöveges
+// (a kulcsszavas nem számít bele: téves is lehet, és a 🗑 szabályok is erre illeszkednek) – mint Kategoria.triageSql
+export const KAT_TRIAGE_SQL = "CASE WHEN COALESCE(kat_ki, '') IN ('en', 'ai') AND COALESCE(kat, '') <> '' THEN REPLACE(TRIM(kat, '|'), '|', ', ') ELSE COALESCE(category, '') END";
+export const katTriage = r => (['en', 'ai'].includes(r.kat_ki) && r.kat ? r.kat.split('|').filter(Boolean).join(', ') : r.category || '');
 export const COLS = COLUMNS.map(c => c[0]);
 export const DATA_COLS = COLS.filter(c => c !== 'id');
 

@@ -27,6 +27,7 @@
 export const NAPLO_VERSION = 1;
 export const NP = 'np';                    // a csatolt napló sémájának neve (ATTACH … AS np)
 
+import { KAT_TRIAGE_SQL } from './schema.js';
 const NAPLO_COLS = [
   ['uid', 'TEXT PRIMARY KEY'],
   ['url', "TEXT DEFAULT ''"],
@@ -79,10 +80,12 @@ export const MOD_FROM_DECISION = "CASE COALESCE(decision, '') WHEN 'torolni' THE
  * @param {string} forras    hr | bm | hb
  * @param {number} kiment    0 vagy 1
  */
+// v1.22: a naplóba is az új kategória kerül (a kimeno tábla régi felépítésű)
+const katKif = from => (from === 'main.bookmarks' ? KAT_TRIAGE_SQL : "COALESCE(category, '')");
 export function insertSql(from, where, modSql, forras, kiment = 0) {
   const sel = [
     'uid', "COALESCE(url, '')", "COALESCE(NULLIF(orig_title, ''), title, '')", "COALESCE(domain, '')", "COALESCE(source, '')",
-    "COALESCE(category, '')", "COALESCE(custom_tags, '')", "COALESCE(NULLIF(pub_date, ''), add_date, '')",
+    katKif(from), "COALESCE(custom_tags, '')", "COALESCE(NULLIF(pub_date, ''), add_date, '')",
     "COALESCE(decision, '')", "COALESCE(decided_by, '')", "COALESCE(decided_at, '')", "COALESCE(reason, '')",
     'COALESCE(protected, 0)', "COALESCE(ai_decision, '')", 'ai_score', "COALESCE(ai_reason, '')",
     MEGJ, `CASE WHEN ${NEED} THEN 1 ELSE 0 END`, `CASE WHEN ${NEED} THEN note ELSE '' END`,

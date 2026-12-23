@@ -1,4 +1,4 @@
-# Cikkek – v1.21
+# Cikkek – v1.22
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -341,6 +341,14 @@ v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, ker
 
 ## Verziók
 
+- **v1.22** – 🤖 **besorolás AI-val** (⚙️ 🗂 Kategória fül; `KategoriaAI.java`, `src/kategoria-ai.js`): a Claude a cím és a webcím
+  alapján, csak a `kategoriak.txt` listájáról választ (tartalom nem készül). Egyszerre egy adatbázis, a beírt darabszámig
+  (−/+ ezresével), kérhetően csak a bizonytalan cikkek; előtte árbecslés. 🧪 Próba 500 véletlen cikken: a kulcsszavas és az
+  AI-s eredmény egymás mellett, beírás csak kérésre. Az éles futás kötegben megy (fél ár), a `KotegWorker` írja be bezárt
+  appnál is. A ✋ kategóriát semmi nem írja felül. A 📝 tartalomkészítés is csak a listáról választ (legfeljebb 3-at), a
+  listán kívüli szót a program eldobja. 🧹 A régi kategóriák fájlonként törölhetők (előtte külön mentés:
+  `Mentes/<fájl>_regi_kategoriakkal_….db`); utána a BM/HB 📁 szűrője is a portált mutatja. A 🧭 Triage a te és az AI
+  kategóriáját látja (a kulcsszavasat nem). 🎨 A kártya kategóriáinak háttere, betűje és kerete színezhető.
 - **v1.21** – 🗂 **kategóriák**: zárt lista (59 szó, 8 csoportban), egy cikk legfeljebb 3-at kap. A lista a
   `Norbi/Cikkek/kategoriak.txt` fájlban van; csak a felhasználó bővíti (⚙️ 🗂 Kategória fül: darabszámok, ➕ új, ✏️ szerkesztés,
   átnevezés, 🔀 összevonás, 🗑 törlés – minden cikken átíródik). 🔎 Besorolás AI nélkül, kulcsszavakkal (cím, címkék, régi

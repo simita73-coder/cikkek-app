@@ -10,6 +10,7 @@
 // A kulcsok a 📝 Tartalom fülön vannak; az árak is onnan (modellenként).
 // ═══════════════════════════════════════════════════════════════════════════════
 import { MODELLEK } from './tartalom-ful.js';
+import { KAT_TRIAGE_SQL } from './schema.js';
 
 // ── 🧩 a szabályfájl (a Java Triage.szabalyok() párja – a két feldolgozás ugyanazt adja) ─────────
 export const foldHu = s => String(s ?? '').toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[\s\-_/.+%]+/g, ' ');
@@ -250,7 +251,7 @@ export function createTriageTab(env) {
 
   // ── ❓ kérdések ──────────────────────────────────────────────────────────────────────────────
   const KERDES_SQL = "SELECT id, COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(url, ''), COALESCE(note, ''), COALESCE(ai_detail, ''), " +
-    "COALESCE(ai_decision, ''), ai_score, COALESCE(NULLIF(domain, ''), source, ''), COALESCE(category, ''), COALESCE(NULLIF(TRIM(custom_tags), ''), tags, '') " +
+    "COALESCE(ai_decision, ''), ai_score, COALESCE(NULLIF(domain, ''), source, ''), " + KAT_TRIAGE_SQL + ", COALESCE(NULLIF(TRIM(custom_tags), ''), tags, '') " +
     "FROM bookmarks WHERE COALESCE(decision, '') = '' AND COALESCE(ai_detail, '') LIKE '%\"kerdes\":1%' ORDER BY ai_score LIMIT 5000";   // v1.20: mind
   async function kerdesBetolt() {
     kerdesek = [];
@@ -461,7 +462,7 @@ export function createTriageTab(env) {
   /** A szabályhoz illő azonosítók egy fájlban (ékezetfüggetlen, a címben, címkékben, kategóriában, webcímben). */
   async function illoIdk(db, kulcsok, felt) {
     if (!kulcsok.length) return [];
-    const cols = ["COALESCE(NULLIF(orig_title, ''), title, '')", "COALESCE(custom_tags, '') || ' ' || COALESCE(tags, '')", "COALESCE(category, '')", "COALESCE(url, '')"];
+    const cols = ["COALESCE(NULLIF(orig_title, ''), title, '')", "COALESCE(custom_tags, '') || ' ' || COALESCE(tags, '')", KAT_TRIAGE_SQL, "COALESCE(url, '')"];
     const mintak = kulcsok.map(foldMinta);
     const w = mintak.flatMap(() => cols.map(c => `${c} LIKE ? ESCAPE '\\'`)).join(' OR ');
     const r = await NATIVE.searchIds({ db, sql: `SELECT id, ${cols.join(', ')} FROM bookmarks WHERE ${felt} AND (${w})`,

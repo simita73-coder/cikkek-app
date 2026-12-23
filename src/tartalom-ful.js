@@ -146,7 +146,8 @@ export function createTartalomTab(env) {
   }
 
   // ── v1.7: kötegek ─────────────────────────────────────────────────────────────────────────────
-  function kotegLista(a) { try { return JSON.parse((a && a.kotegek) || '[]') || []; } catch { return []; } }
+  // (v1.22: a 🗂 kategória-kötegek a Kategória fülön látszanak)
+  function kotegLista(a) { try { return (JSON.parse((a && a.kotegek) || '[]') || []).filter(k => k.fajta !== 'kat'); } catch { return []; } }
   function kotegKeszek(a) { return new Set(kotegLista(a).filter(k => k.statusz === 'feldolgozva').map(k => k.id)); }
   const KOTEG_ALLAPOT = {
     in_progress: k => `⏳ feldolgozás alatt${k.kesz ? ` (kész: ${fmt(k.kesz)})` : ''}`,

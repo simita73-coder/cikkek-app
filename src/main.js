@@ -17,7 +17,7 @@ import { createMhtmlTomeg } from './mhtml-tomeg.js';
 import { createMhtmlTanito } from './mhtml-tanito.js';
 import { createKategoriaTab, katLista } from './kategoria-ful.js';
 import { ALAP_KATEGORIAK } from './alap-kategoriak.js';
-import { COLUMNS, DATA_COLS, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
+import { COLUMNS, DATA_COLS, katTriage, schemaSql, makeUid, mhtmlIdOfUid } from './schema.js';
 import pkg from '../package.json';
 
 // Saját natív plugin (android-extra/CikkPlugin.java). A __MOCK_CK__ csak az automatikus tesztekhez van.
@@ -126,7 +126,8 @@ async function inTx(db, fn) {
   catch (e) { try { await exec(db, 'ROLLBACK'); } catch { /* nem végzetes */ } throw e; }
   return r;
 }
-const rovatCol = (db = act) => (db === 'hr' ? 'source' : 'category');      // a 📁 szűrő mezője: HR-nél a portál, BM/HB-nél a kategória
+// v1.22: a régi kategóriák törlése után a BM/HB-nél is a portál
+const rovatCol = (db = act) => (db === 'hr' ? 'source' : DBS[db].regiNelkul ? "COALESCE(NULLIF(source, ''), domain)" : 'category');      // a 📁 szűrő mezője: HR-nél a portál, BM/HB-nél a kategória
 const sqlStr = s => "'" + String(s).replace(/'/g, "''") + "'";
 const mbStr = n => (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MB';
 
@@ -204,6 +205,7 @@ async function openOne(which) {
   try { d.kind = await ensureSchema(which); }
   catch (e) { try { await NATIVE.closeDb({ db: which }); } catch { /* nem végzetes */ } throw e; }
   d.open = true; d.size = r.size || 0;
+  try { d.regiNelkul = !!(await qVal(which, "SELECT COUNT(*) FROM meta WHERE k = 'ck_regi_kat_torolve'")); } catch { d.regiNelkul = false; }
   try {
     const n = await migrateTags(which);
     if (n) toast(`🏷 ${DB_FILES[which]}: ${fmt(n)} cikk régi AI-címkéi átkerültek a címkék közé`, 4000);
@@ -398,11 +400,11 @@ $('theme-btn').onclick = () => {
 // ── színek ──────────────────────────────────────────────────────────────────────
 // a keret-színeknél az üres érték = az alap (halvány, témától függő) keret
 const COLOR_DEFAULTS = { navIcon: '#9aa0b8', tagChip: '#9aa0b8', domainChip: '#4a9eff', dateChip: '#6b7289', mhtmlChip: '#14b8a6', missInv: '#4acd8d', titleColor: '#e8eaf0', urlColor: '#9aa0b8', statsColor: '#9aa0b8',
-  btnBorder: '', actBorder: '', fieldBorder: '', boxBorder: '' };
+  btnBorder: '', actBorder: '', fieldBorder: '', boxBorder: '', katBg: '', katText: '', katBorder: '' };
 const COLOR_INPUT_MAP = { nav: 'navIcon', tag: 'tagChip', domain: 'domainChip', date: 'dateChip', mhtml: 'mhtmlChip', minv: 'missInv', title: 'titleColor', url: 'urlColor', stats: 'statsColor',
-  btnb: 'btnBorder', actb: 'actBorder', fieldb: 'fieldBorder', boxb: 'boxBorder' };
+  btnb: 'btnBorder', actb: 'actBorder', fieldb: 'fieldBorder', boxb: 'boxBorder', katbg: 'katBg', kattx: 'katText', katbo: 'katBorder' };
 const CSS_VARS = { navIcon: '--nav-icon-color', tagChip: '--tag-chip-color', domainChip: '--domain-chip-color', dateChip: '--date-chip-color', mhtmlChip: '--mhtml-chip-color', missInv: '--miss-inv-color', titleColor: '--title-color', urlColor: '--url-color', statsColor: '--stats-color',
-  btnBorder: '--btn-border', actBorder: '--act-border', fieldBorder: '--field-border', boxBorder: '--box-border' };
+  btnBorder: '--btn-border', actBorder: '--act-border', fieldBorder: '--field-border', boxBorder: '--box-border', katBg: '--kat-bg', katText: '--kat-text', katBorder: '--kat-border' };
 const PREV_DEFAULT = '#4a4f63';
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const prevColor = v => (HEX.test(v || '') ? v : PREV_DEFAULT);
@@ -1035,7 +1037,7 @@ function paintCard(r) {
       (r.ai_reason ? `<div class="ai-why">${esc(r.ai_reason)}</div>` : '') + '</div>';
   }
   // v1.8: 🧩 az illő saját szabályok, 🆕 új eset (nincs rá szabály és hasonló indokolt döntés)
-  const illo = illoSzabalyok(triageTab.szabalyok(), r.orig_title || r.title, r.custom_tags || r.tags, r.category, r.url);
+  const illo = illoSzabalyok(triageTab.szabalyok(), r.orig_title || r.title, r.custom_tags || r.tags, katTriage(r), r.url);
   let ujEset = false; try { ujEset = JSON.parse(r.ai_detail || '{}').uj === 1; } catch { /* nincs */ }
   if (illo.length || ujEset) {
     th += `<div class="card-szab">${illo.map(x => `🧩 ${esc(x.nev)} → ${esc(CSOPORT_NEV[x.csoport] || x.csoport)}`).join(' · ')}${ujEset && !illo.length ? '🆕 Új eset – nincs rá szabály és hasonló indokolt döntés: érdemes indokolni' : ''}</div>`;
@@ -1153,11 +1155,11 @@ async function rovatMutat(nezet) {
   rovatNezet = nezet;
   const kat = nezet === 'kat';
   document.querySelectorAll('#rovat-nezet [data-rn]').forEach(b => b.classList.toggle('on', b.dataset.rn === nezet));
-  $('rovat-nezet-r').textContent = act === 'hr' ? '📁 Rovat' : '📁 Régi kategória';
+  $('rovat-nezet-r').textContent = act === 'hr' || DBS[act].regiNelkul ? '📁 Rovat' : '📁 Régi kategória';
   rovatDraft = new Set(kat ? flt.kat : flt.sel);
   $('rovat-excl').checked = kat ? flt.katExcl : flt.excl;
   $('rovat-new-row').style.display = viewMode === 'all' ? '' : 'none';
-  $('rovat-title').textContent = kat ? '🗂 Kategória szűrő' : act === 'hr' ? '📁 Rovat szűrő' : '📁 Régi kategória szűrő';
+  $('rovat-title').textContent = kat ? '🗂 Kategória szűrő' : act === 'hr' || DBS[act].regiNelkul ? '📁 Rovat szűrő' : '📁 Régi kategória szűrő';
   $('rovat-search').value = '';
   $('rovat-list').innerHTML = '<div class="rovat-item"><span>Betöltés…</span></div>';
   $('rovat-sum').textContent = '';
@@ -1377,7 +1379,7 @@ async function doDecide(decision, by = 'en') {
     const off = r.decision === decision && by === 'en';
     let reason = $('reason-input').value.trim();
     // v1.8: ha nem írtál indoklást, és illik rá egy saját szabály, annak az indoka kerül a cikkhez (🧭 Triage – kapcsolható)
-    if (!reason && !off && triageTab.autoIndokBe()) reason = szabalyIndok(triageTab.szabalyok(), decision, r.orig_title || r.title, r.custom_tags || r.tags, r.category, r.url);
+    if (!reason && !off && triageTab.autoIndokBe()) reason = szabalyIndok(triageTab.szabalyok(), decision, r.orig_title || r.title, r.custom_tags || r.tags, katTriage(r), r.url);
     lastAction = { type: 'state', snap: snapOf(r) };
     await saveState(r, off ? { decision: '', decided_by: '', decided_at: '', reason } : { decision, decided_by: by, decided_at: tsNow(), reason });
     scheduleStats();
@@ -1838,7 +1840,7 @@ $('exp-run-btn').onclick = async () => {
         if (merged !== ex.tags) { sets.push('custom_tags = ?'); params.push(merged); }
         // v1.21: a te (✋) vagy az AI (🤖) kategóriája átmegy; a BM-ben kézzel adottat nem írja felül
         if (['en', 'ai'].includes(it.kat_ki)) { const H = `COALESCE(kat_ki, '') = 'en'`; sets.push(`kat = CASE WHEN ${H} THEN kat ELSE ? END`, `kat_ki = CASE WHEN ${H} THEN kat_ki ELSE ? END`); params.push(it.kat || '', it.kat_ki); }
-        if (it.ai_status === 'OK') for (const c of ['category', 'tags', 'note', 'orig_title', 'pub_date', 'ai_status', 'ai_date']) { if (it[c]) { sets.push(`${c} = COALESCE(NULLIF(${c}, ''), ?)`); params.push(it[c]); } }
+        if (it.ai_status === 'OK') for (const c of ['category', 'tags', 'note', 'orig_title', 'pub_date', 'ai_status', 'ai_date']) { if (it[c] && !(c === 'category' && DBS.bm.regiNelkul)) { sets.push(`${c} = COALESCE(NULLIF(${c}, ''), ?)`); params.push(it[c]); } }
         params.push(it.uid);
         ops.push({ sql: `UPDATE bookmarks SET ${sets.join(', ')} WHERE uid = ?`, params });
         upd++;
@@ -1848,6 +1850,7 @@ $('exp-run-btn').onclick = async () => {
         // HR: a kategória az AI-é (ha van), különben a rovat · HB: a saját kategóriája (az AI-é)
         rec.category = src === 'hb' ? (it.category || it.source || '')
           : (it.ai_status === 'OK' && it.category ? it.category : (it.source || it.category || ''));
+        if (DBS.bm.regiNelkul) rec.category = '';            // v1.22: a BM-ben már nincsenek régi kategóriák
         rec.title = it.orig_title || it.title || '';
         rec.domain = it.domain || domainOf(it.url, it.source || '');
         rec.add_date = it.pub_date || it.add_date || dateStr();
@@ -2029,7 +2032,7 @@ $('share-save-btn').onclick = async () => {
     if (again) { await checkShareDup(); toast('📌 Ez a cikk időközben bekerült – a döntés rá menthető', 3000); return; }
     const rec = { uid, url, title, domain: domainOf(url), add_date: date, origin: 'share', status: db === 'hr' ? '' : 'Megosztás (telefon)',
       decision, decided_by: 'en', decided_at: now, reason, protected: prot, updated_at: now };
-    if (db === 'hr') rec.source = rov; else rec.category = rov;
+    if (db === 'hr' || DBS[db].regiNelkul) rec.source = rov; else rec.category = rov;
     Object.assign(rec, await katTab.egy(rec));          // v1.21: 🗂 kategória a kulcsszavak alapján
     const cols = Object.keys(rec);
     await run(db, `INSERT INTO bookmarks (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map(c => rec[c]));
@@ -2071,7 +2074,18 @@ const setTabs = createSettingsTabs({ $, lsGet, lsSet, onShow: refreshTab });
 
 // ── 🗂 kategóriák (⚙️ 🗂 fül + a kártya választója) – lásd kategoria-ful.js és android-extra/Kategoria.java ──
 const katTab = createKategoriaTab({
-  $, NATIVE, toast, fmt, esc, errText, getPath, openDbs, act: () => act, DB_FILES, DB_NAMES, alap: ALAP_KATEGORIAK, showModal, closeModal,
+  $, NATIVE, toast, fmt, esc, errText, getPath, openDbs, act: () => act, DB_FILES, DB_NAMES, alap: ALAP_KATEGORIAK, showModal, closeModal, lsGet, lsSet,
+  // v1.22: 🧹 a régi kategóriák törlése (mentés nélkül nem indul)
+  regiVan: db => !DBS[db].regiNelkul,
+  regiTorol: async db => {
+    // külön néven, hogy a napi mentések ritkítása (a legutóbbi 2 marad) ne törölje
+    await NATIVE.copyFile({ src: getPath(db), dst: `${mentesDir()}/${db}_regi_kategoriakkal_${stamp()}.db` });
+    const r = await NATIVE.kategoriaRegiTorol({ path: getPath(db) });
+    await run(db, "INSERT OR REPLACE INTO meta (k, v) VALUES ('ck_regi_kat_torolve', ?)", [`${tsNow()} · ${r.db} cikk`]);
+    DBS[db].regiNelkul = true;
+    if (db === act && flt.sel.size) { flt.sel.clear(); paintRovatBtn(); await loadRecords(); }
+    return r.db;
+  },
   isTabVisible: () => $('settings-modal-overlay').classList.contains('show') && setTabs.current() === 'kat',
   onValtozas: () => { const r = currentRec(); if (r) frissitKartya(r); },
   ment: async (r, k) => { await saveState(r, k); await frissitKartya(r); },

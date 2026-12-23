@@ -518,7 +518,20 @@ public class TartalomSzolgaltatas extends Service {
         b.modell = sp.getString("modell", "gpt-4.1-mini").trim();
         b.kulcs = sp.getString("kulcs_" + b.ai, "").trim();
         b.szovegKorlat = Math.max(1000, sp.getInt("szovegKorlat", 8000));
+        katLista(sp);
         return b;
+    }
+
+    /** A kiíráshoz: a listáról választott kategóriák, vagy (lista nélkül) a régi szöveges. */
+    static String katSzoveg(Tartalom.Eredmeny e) {
+        String k = String.join(", ", Kategoria.szet(Kategoria.ervenyes(Kategoria.aktualis(), e.katok)));
+        return k.isEmpty() ? e.kategoria : k;
+    }
+
+    /** v1.22: a kategória-lista (a hr.db mappájában) – a kérések és az eredmények ellenőrzése is ebből megy. */
+    static void katLista(SharedPreferences sp) {
+        String p = dbPath(sp, "hr");
+        Kategoria.listaFajl(p.isEmpty() ? null : new java.io.File(new java.io.File(p).getParentFile(), Kategoria.FAJL));
     }
 
     static String dbPath(SharedPreferences sp, String cel) {
@@ -975,6 +988,7 @@ public class TartalomSzolgaltatas extends Service {
             while (el > 0) {
                 Stat.napEllenoriz();
                 b.szovegKorlat = Math.max(1000, sp.getInt("szovegKorlat", 8000));
+                katLista(sp);
                 temaFrissit();
                 if (System.currentTimeMillis() - utolsoUj > UJ_CIKKEK_MS && !leall) {
                     utolsoUj = System.currentTimeMillis();
@@ -1033,7 +1047,7 @@ public class TartalomSzolgaltatas extends Service {
                     futMikro += mikro;
                     aiSorozat = 0;
                     Stat.hozzaad(1, 0, r.be, r.ki, mikro);
-                    naploIr("✅", r.cim, r.e.kategoria);
+                    naploIr("✅", r.cim, katSzoveg(r.e));
                     break;
                 }
                 case "elokeszitve": {                           // v1.7: kötegelt mód – a kérés a gyűlő kötegbe
@@ -1238,6 +1252,9 @@ public class TartalomSzolgaltatas extends Service {
                     st.executeUpdateDelete();
                 } finally {
                     st.close();
+                }
+                if (e != null) {
+                    Kategoria.aiBeir(db, id, e.katok);          // v1.22: a zárt listáról
                 }
                 db.setTransactionSuccessful();
                 return true;

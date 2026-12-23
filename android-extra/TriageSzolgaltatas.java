@@ -294,7 +294,7 @@ public class TriageSzolgaltatas extends Service {
         if (kws.isEmpty()) {
             return 0;
         }
-        String[] osz = OSZLOPOK;
+        String[] osz = oszlopok(d);
         StringBuilder w = new StringBuilder();
         List<String> args = new ArrayList<>();
         for (String k : kws) {
@@ -365,8 +365,11 @@ public class TriageSzolgaltatas extends Service {
         return new int[] {x[0], x[1]};
     }
 
-    static final String[] OSZLOPOK = {"COALESCE(NULLIF(orig_title, ''), title, '')", "COALESCE(custom_tags, '') || ' ' || COALESCE(tags, '')",
-        "COALESCE(category, '')", "COALESCE(url, '')"};
+    /** v1.22: a kategória a tiéd / az AI-é (kat), ha van, különben a régi – lásd Kategoria.triageSql. */
+    static String[] oszlopok(SQLiteDatabase d) {
+        return new String[] {"COALESCE(NULLIF(orig_title, ''), title, '')", "COALESCE(custom_tags, '') || ' ' || COALESCE(tags, '')",
+            Kategoria.triageSql(d), "COALESCE(url, '')"};
+    }
 
     /** A szabályhoz illő cikkek (v1.16 felület; a bejárás a szabalyBejar). */
     static int szabalyTalalat(SQLiteDatabase d, String felt, List<String> kws, Talalat f) {
@@ -525,7 +528,7 @@ public class TriageSzolgaltatas extends Service {
                           + "COALESCE(custom_tags, ''), decision, TRIM(COALESCE(reason, '')), COALESCE(megjegyzes, '') FROM naplo "
                           + "WHERE COALESCE(decision, '') <> '' AND " + kiFelt(aiOk)
                         : "SELECT COALESCE(uid, ''), COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(NULLIF(domain, ''), source, ''), "
-                          + "COALESCE(category, ''), COALESCE(NULLIF(TRIM(custom_tags), ''), tags, ''), decision, TRIM(COALESCE(reason, '')), '' "
+                          + Kategoria.triageSql(db) + ", COALESCE(NULLIF(TRIM(custom_tags), ''), tags, ''), decision, TRIM(COALESCE(reason, '')), '' "
                           + "FROM bookmarks WHERE COALESCE(decision, '') <> '' AND " + kiFelt(aiOk);
                 Cursor c = db.rawQuery(sql, null);
                 try {
@@ -946,7 +949,7 @@ public class TriageSzolgaltatas extends Service {
 
         Triage.Cikk cikk(SQLiteDatabase d, long id) {
             Cursor c = d.rawQuery("SELECT COALESCE(uid, ''), COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(NULLIF(domain, ''), source, ''), "
-                    + "COALESCE(NULLIF(pub_date, ''), add_date, ''), COALESCE(category, ''), COALESCE(NULLIF(TRIM(custom_tags), ''), tags, ''), "
+                    + "COALESCE(NULLIF(pub_date, ''), add_date, ''), " + Kategoria.triageSql(d) + ", COALESCE(NULLIF(TRIM(custom_tags), ''), tags, ''), "
                     + "COALESCE(note, ''), COALESCE(decision, ''), COALESCE(url, '') FROM bookmarks WHERE id = ?", new String[] {String.valueOf(id)});
             try {
                 if (!c.moveToFirst()) {

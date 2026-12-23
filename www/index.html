@@ -136,7 +136,11 @@ body.light .tag-chip{background:#fff}
 /* v1.21: 🗂 kategóriák */
 #card-kat{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .kat-chip{background:var(--bg3);border:1px solid var(--border2);color:var(--txt2);border-radius:14px;padding:5px 11px;font-size:12.5px;font-weight:600;line-height:1.2}
-.kat-chip.on{background:var(--blue2);border-color:var(--blue);color:var(--blue)}
+.kat-chip.on{background:var(--kat-bg,var(--blue2));border-color:var(--kat-border,var(--blue));color:var(--kat-text,var(--blue))}
+.kai-sor{padding:9px 2px;border-bottom:1px solid var(--border)}
+.kai-c{font-size:14px;font-weight:600;line-height:1.35;margin-bottom:4px;overflow-wrap:anywhere}
+.kai-r,.kai-u{font-size:13px;color:var(--txt2);line-height:1.45}
+.kai-u{color:var(--txt)}
 .kat-chips{display:flex;flex-wrap:wrap;gap:8px}
 .kat-chips .kat-chip,#kat-v-kiv .kat-chip{font-size:14px;padding:9px 13px;border-radius:18px}
 #katszerk-modal-overlay .modal-body>*{flex-shrink:0}
@@ -785,10 +789,35 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
           <div class="info">AI nélkül, ingyen: a cím, a címkék, a régi kategória és a webcím kulcsszavai alapján, minden megnyitott fájlban. Közben maradj az appban; ha megszakad, a 🔎 onnan folytatja. A gyűjtés új cikkei maguktól kapnak kategóriát.</div>
         </div>
         <div class="section">
+          <h3>🤖 Besorolás AI-val</h3>
+          <div class="info">A Claude a cím és a webcím alapján választ, csak a te listádról; tartalom nem készül. Amit te adtál (✋), ahhoz nem nyúl, a 🗑 jelöltek kimaradnak.</div>
+          <div class="field-label">Melyik adatbázis</div>
+          <div class="seg" id="kai-db"></div>
+          <div class="info" id="kai-var"></div>
+          <div class="field-label">Modell</div>
+          <select id="kai-modell" class="txt-input"></select>
+          <div class="field-label">Legfeljebb ennyi cikk (a legújabbtól visszafelé)</div>
+          <div class="stepper"><button data-kai-l="-1">−</button><input type="number" id="kai-darab" class="txt-input" min="1" max="1000000" step="1" inputmode="numeric" style="flex:1;width:auto"><button data-kai-l="1">+</button><span class="pc">db</span></div>
+          <div class="check-row"><input type="checkbox" id="kai-biz"><label for="kai-biz">Csak a bizonytalan cikkek (a címükben nem volt kulcsszó)</label></div>
+          <div class="box" id="kai-becs"></div>
+          <button class="big-btn2" id="kai-proba">🧪 Próba 500 véletlen cikken</button>
+          <button class="big-btn2" id="kai-eredm" style="display:none">📋 A próba eredménye</button>
+          <button class="big-btn" id="kai-indit">▶ Indítás</button>
+          <div class="box" id="kai-allapot" style="display:none"></div>
+          <button class="big-btn2" id="kai-stop" style="display:none">⏹ Megállítás</button>
+          <div id="kai-kotegek"></div>
+          <button class="big-btn2" id="kai-ell" style="display:none">↻ Ellenőrzés most</button>
+        </div>
+        <div class="section">
           <h3>📋 A lista</h3>
           <button class="big-btn2" id="kat-ujkat">➕ Új kategória</button>
           <div class="info">Névre koppintás: a cikkei a főoldalon · ✏️ szerkesztés, átnevezés, összevonás, törlés. A csoportok csak az áttekintéshez vannak.</div>
           <div id="kat-lista"></div>
+        </div>
+        <div class="section">
+          <h3>🧹 Régi kategóriák</h3>
+          <div class="info">A korábbi, kusza „Tudomány - Régészet” féle kategóriák. A kártyán már nem látszanak; itt végleg törölheted őket.</div>
+          <div id="kat-regi" style="display:flex;flex-direction:column;gap:8px"></div>
         </div>
       </div>
       <div class="set-page" data-page="mhtml">
@@ -1295,6 +1324,9 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
           <div class="color-row"><label>Nav gombok ikonjai<br><small style="color:var(--txt3)">⬆⬇🔀↩▲▼</small></label><input type="text" id="col-nav"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-nav"></div></div>
           <div class="color-row"><label>Címke chipek keret+betű</label><input type="text" id="col-tag"    class="hex-input" placeholder="#9aa0b8"><div class="col-preview" id="prev-tag"></div></div>
           <div class="color-row"><label>Rovat chip keret+betű</label><input type="text" id="col-domain" class="hex-input" placeholder="#4a9eff"><div class="col-preview" id="prev-domain"></div></div>
+          <div class="color-row"><label>🗂 Kategória háttere</label><input type="text" id="col-katbg" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-katbg"></div></div>
+          <div class="color-row"><label>🗂 Kategória betűje</label><input type="text" id="col-kattx" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-kattx"></div></div>
+          <div class="color-row"><label>🗂 Kategória kerete</label><input type="text" id="col-katbo" class="hex-input" placeholder="alap"><div class="col-preview" id="prev-katbo"></div></div>
           <div class="color-row"><label>Dátum chip keret+betű</label><input type="text" id="col-date"   class="hex-input" placeholder="#6b7289"><div class="col-preview" id="prev-date"></div></div>
           <div class="color-row"><label>MHTML chip keret+betű</label><input type="text" id="col-mhtml" class="hex-input" placeholder="#14b8a6"><div class="col-preview" id="prev-mhtml"></div></div>
           <div class="color-row"><label>❓ gomb fordítva<br><small style="color:var(--txt3)">„csak ahol MEGVAN” szűrő</small></label><input type="text" id="col-minv" class="hex-input" placeholder="#4acd8d"><div class="col-preview" id="prev-minv"></div></div>
@@ -1399,6 +1431,25 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
 <div id="toast"></div>
 
 <!-- 👆 tanító mód panelje (mhtml-tanito.js) – a natív nézet alatt -->
+<!-- 🧪 AZ AI-PRÓBA EREDMÉNYE (v1.22) -->
+<div class="modal-overlay" id="kai-modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr"><h2>🧪 Kulcsszó és AI egymás mellett</h2><button class="modal-close" data-close="kai-modal-overlay">✕</button></div>
+    <div class="modal-sub">
+      <div class="info" id="kai-p-info" style="margin-bottom:8px"></div>
+      <div class="seg" id="kai-p-nezet"><button data-kpn="elter">Eltérők</button><button data-kpn="mas">Egészen más</button><button data-kpn="mind">Mind</button></div>
+    </div>
+    <div class="modal-body" id="kai-p-lista" style="padding-top:0"></div>
+    <div class="modal-foot">
+      <div class="row2">
+        <button class="big-btn2" id="kai-p-torol" style="flex:1">🗑 Eldobom</button>
+        <button class="big-btn" id="kai-p-beir" style="flex:2">💾 Beírom az AI-sat</button>
+      </div>
+      <div class="info">🔎 = kulcsszavak · 🤖 = AI. Koppintásra megnyílik a cikk. Amíg nem írod be, semmi nem változik.</div>
+    </div>
+  </div>
+</div>
+
 <!-- 🗂 KATEGÓRIA SZERKESZTÉSE (v1.21) – a beállítások ablaka fölött -->
 <div class="modal-overlay" id="katszerk-modal-overlay">
   <div class="modal">

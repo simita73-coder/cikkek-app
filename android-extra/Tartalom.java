@@ -118,6 +118,7 @@ public final class Tartalom {
 
     public static final class Eredmeny {
         public String kategoria = "";
+        public String katok = "";          // v1.22: a zárt listáról választott kategóriák, nyersen (beíráskor ellenőrizve)
         public String cimkek = "";
         public String osszefoglalo = "";
         public String pubDatum = "";
@@ -401,6 +402,16 @@ public final class Tartalom {
         String orig = !hc.isEmpty() && hc.length() > 5 ? hc : aiCim;
         String pub = datum != null && !datum.isEmpty() ? datum : ervenyesDatum(szoveg(data.get("datum")));
         e.kategoria = egysor(szoveg(data.get("kategoria")));
+        Object kl = data.get("kategoriak");
+        if (kl instanceof List) {
+            StringBuilder kb = new StringBuilder();
+            for (Object x : (List<?>) kl) {
+                kb.append(kb.length() > 0 ? "," : "").append(x == null ? "" : String.valueOf(x));
+            }
+            e.katok = egysor(kb.toString());
+        } else {
+            e.katok = egysor(szoveg(kl));
+        }
         e.cimkek = normalizeTags(data.get("cimkek"), cmap);
         e.osszefoglalo = note;
         e.pubDatum = pub;
@@ -729,11 +740,33 @@ public final class Tartalom {
             + "Cikk szövege:\n"
             + "{text}\n";
 
+    static final String KAT_REGI = "- \"kategoria\": \"Főkategória - Alkategória\" alakban, magyarul\n"
+            + "  (pl. \"Tudomány - Űrkutatás\", \"Technológia - Mesterséges intelligencia\",\n"
+            + "  \"Gazdaság - Pénzügy\", \"Belföld - Politika\", \"Életmód - Egészség\").\n";
+
+    /** v1.22: ha van kategoriak.txt, az AI csak arról a listáról választhat (legfeljebb 3-at). */
+    static String promptSablon(List<Kategoria.Kat> katok) {
+        if (katok == null || katok.isEmpty()) {
+            return PROMPT;
+        }
+        StringBuilder b = new StringBuilder("- \"kategoriak\": 1–3 kategória vesszővel elválasztva, a legjellemzőbb elöl, KIZÁRÓLAG erről a listáról,\n"
+                + "  betűre pontosan (új kategóriát kitalálni tilos; inkább kevesebb, mint erőltetett):\n");
+        for (Kategoria.Kat k : katok) {
+            b.append("  · ").append(k.nev);
+            if (!k.leiras.isEmpty()) {
+                b.append(" (").append(k.leiras).append(k.tartalek ? "; csak ha más nem illik" : "").append(')');
+            }
+            b.append('\n');
+        }
+        String s = b.toString().replace("{", "(").replace("}", ")");      // a helyőrzők miatt
+        return PROMPT.replace(KAT_REGI, s).replace("\"kategoria\": \"...\"", "\"kategoriak\": \"...\"");
+    }
+
     static final Pattern HELYORZO = Pattern.compile("\\{(title_hint|source|url|text)\\}");
 
     /** A prompt kitöltése egy menetben (a cikkszövegben lévő kapcsos zárójelek nem zavarnak). */
     static String prompt(String hint, String forras, String url, String szoveg) {
-        Matcher m = HELYORZO.matcher(PROMPT);
+        Matcher m = HELYORZO.matcher(promptSablon(Kategoria.aktualis()));
         StringBuffer sb = new StringBuffer();
         while (m.find()) {
             String k = m.group(1);

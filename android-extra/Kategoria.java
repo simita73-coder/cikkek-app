@@ -149,6 +149,112 @@ public final class Kategoria {
         return b.toString();
     }
 
+    // ── v1.22: az AI válaszának ellenőrzése – csak a listán lévő szó marad ──────
+
+    /** „régészet; Történelem, Kitalált” → „|Régészet|Történelem|” (legfeljebb 3, a listán szereplő írásmóddal). */
+    public static String ervenyes(List<Kat> katok, String nyers) {
+        Set<String> ki = new LinkedHashSet<>();
+        for (String x : (nyers == null ? "" : nyers).split("[,;|/\\n]")) {
+            String n = norm(Tartalom.fold(x));
+            if (n.isEmpty()) {
+                continue;
+            }
+            for (Kat k : katok) {
+                if (norm(Tartalom.fold(k.nev)).equals(n)) {
+                    if (ki.size() < MAX) {
+                        ki.add(k.nev);
+                    }
+                    break;
+                }
+            }
+        }
+        return ossze(ki);
+    }
+
+    private static File aktFajl;
+    private static long aktMod = -1;
+    private static List<Kat> akt = new ArrayList<>();
+
+    /** Melyik listát használja a tartalomkészítés (a hr.db mappájában lévő kategoriak.txt). */
+    static synchronized void listaFajl(File f) {
+        if (f == null || !f.equals(aktFajl)) {
+            aktFajl = f;
+            aktMod = -1;
+            akt = new ArrayList<>();
+        }
+    }
+
+    /** A mostani lista; ha a fájl közben változott (bővítetted), újraolvassa. Üres, ha nincs lista. */
+    static synchronized List<Kat> aktualis() {
+        if (aktFajl == null || !aktFajl.isFile()) {
+            return new ArrayList<>();
+        }
+        long m = aktFajl.lastModified() * 31 + aktFajl.length();
+        if (m != aktMod) {
+            try {
+                akt = beolvas(TriageSzolgaltatas.olvas(aktFajl));
+                aktMod = m;
+            } catch (Exception e) {
+                return new ArrayList<>();
+            }
+        }
+        return akt;
+    }
+
+    /** Az AI tartalomkészítéskor adott kategóriái a cikkre (csak a listáról; a te kategóriádat nem írja felül). */
+    static void aiBeir(SQLiteDatabase d, long id, String nyers) {
+        String k = ervenyes(aktualis(), nyers);
+        if (k.isEmpty() || !vanOszlop(d)) {
+            return;
+        }
+        SQLiteStatement st = d.compileStatement("UPDATE bookmarks SET kat = ?, kat_ki = 'ai' WHERE id = ? AND COALESCE(kat_ki, '') <> 'en'");
+        try {
+            st.bindString(1, k);
+            st.bindLong(2, id);
+            st.executeUpdateDelete();
+        } finally {
+            st.close();
+        }
+    }
+
+    /**
+     * A Triage által látott kategória (SQL): a te / az AI kategóriája, ha van, különben a régi. A kulcsszavas besorolás nem
+     * számít bele, mert téves is lehet, és a 🗑 szabályok is erre a mezőre illeszkednek.
+     */
+    static String triageSql(SQLiteDatabase d) {
+        return vanOszlop(d) ? "CASE WHEN COALESCE(kat_ki, '') IN ('en', 'ai') AND COALESCE(kat, '') <> '' THEN REPLACE(TRIM(kat, '|'), '|', ', ')"
+                + " ELSE COALESCE(category, '') END" : "COALESCE(category, '')";
+    }
+
+    /** 🧹 A régi („Fő - Al”) kategóriák törlése egy fájlból, részletekben. Visszaadja a módosított cikkek számát. */
+    public static long regiTorol(String path) throws Exception {
+        SQLiteDatabase d = TriageSzolgaltatas.nyit(path, true);
+        try {
+            long max = szam(d, "SELECT COALESCE(MAX(id), 0) FROM bookmarks");
+            long n = 0;
+            for (long a = 0; a <= max; a += 20000) {
+                for (int prob = 0; ; prob++) {
+                    try {
+                        SQLiteStatement st = d.compileStatement("UPDATE bookmarks SET category = '' WHERE id > ? AND id <= ? AND COALESCE(category, '') <> ''");
+                        st.bindLong(1, a);
+                        st.bindLong(2, a + 20000);
+                        n += st.executeUpdateDelete();
+                        st.close();
+                        break;
+                    } catch (SQLiteDatabaseLockedException e) {
+                        if (prob >= 10) {
+                            throw e;
+                        }
+                        Thread.sleep(1500);
+                    }
+                }
+            }
+            return n;
+        } finally {
+            d.close();
+        }
+    }
+
     // ══════════════════════════════════════════════════════════════════════════
     // A besoroló: az összes kulcsszó egyetlen betűfában (gyors: egy cím ~ pár száz lépés)
     // ══════════════════════════════════════════════════════════════════════════
@@ -527,7 +633,7 @@ public final class Kategoria {
     /** Darabszámok (a 🗑 törlésre jelöltek nélkül – ahogy a főoldal listája): kategória → cikk; és a {„#”-os} összesítők. */
     public static Map<String, Long> darab(String path) {
         Map<String, Long> o = new LinkedHashMap<>();
-        for (String k : new String[] {"#ossz", "#uj", "#nincs", "#en", "#ai", "#szo"}) {
+        for (String k : new String[] {"#ossz", "#uj", "#nincs", "#en", "#ai", "#szo", "#kesz"}) {
             o.put(k, 0L);
         }
         SQLiteDatabase d = TriageSzolgaltatas.nyit(path, false);
@@ -538,6 +644,9 @@ public final class Kategoria {
                 String ki = c.getString(1);
                 long n = c.getLong(2);
                 o.merge("#ossz", n, Long::sum);
+                if (ki.equals("en") || ki.equals("ai")) {
+                    o.merge("#kesz", n, Long::sum);          // ehhez az AI már nem nyúl
+                }
                 if (kat.isEmpty()) {
                     o.merge("#nincs", n, Long::sum);
                 }
