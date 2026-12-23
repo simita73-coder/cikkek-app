@@ -1,4 +1,4 @@
-# Cikkek – v1.22
+# Cikkek – v1.23
 
 A Hír-Radar Mobil és a BM Mobil közös telefonos appja az új, egységes adatbázis-felépítéssel.
 Egyszerre nyitja meg a **hr.db**-t (Hír-Radar cikkek) és a **bm.db**-t (könyvjelzők), igény szerint a **hb.db**-t is.
@@ -341,6 +341,16 @@ v1.9: a 💾 mentés JS-lépései valódi Chromiumban tesztelve (süti-gomb, ker
 
 ## Verziók
 
+- **v1.23** – 🗂 **döntés témánként** (⚙️ 🗂 Kategória fül, a név előtti jel és a ✏️ szerkesztő; a `kategoriak.txt` új mezői:
+  `döntés: kell | nem | vegyes`, `kivételek`, `indok`). Csak a ✋ / 🤖 kategóriájú cikkekre számít. 🗑 nem kell: ingyen „törölni”
+  javaslatot kap (🧭 ②), ha a cikk mindegyik kategóriája 🗑; kivétel-szóval az AI-hoz megy. ✅ kell: nem kap törlési javaslatot, és nem
+  megy a fizetős AI-hoz. ⚖️ vegyes: cikkenként az AI dönt (🧭 ③ 🗂). A saját szabályok egy gombbal átvehetők; megmaradnak, de
+  „átvéve” jellel már csak a be nem sorolt cikkekre számítanak.
+  👁 **Szúrópróba**: soronként 🗑 / 📖 gomb – a te döntésed (✋). A 🗑 cikk a lista bezárásakor törlődik (napló), addig visszavonható.
+  A címre koppintás: ⚖️ később döntök (már nem áthúzott).
+  🧭 **Triage**: indítás előtt kérdez, és kiírja a várható költséget; látszik, mikor és mi indította. A ④ utáni újra döntés csak azokra
+  a cikkekre fut, amelyekhez tartalom készült (eddig a kijelölt szabály minden várakozó cikkére), és nem indul el kérdés nélkül.
+  Az 🤖 AI fül számai futás közben maguktól frissülnek, és kiírja, hogy a Triage éppen dolgozik.
 - **v1.22.1** – 🤖 AI-besorolás: választható, mit kapjon meg az AI – csak a címet, a címet + címkéket (alap; címke nélküli
   cikknél a tartalom elejét), vagy a címet + címkéket + tartalmat; a becslés és a mért fogyasztás adatbázisonként és
   fokozatonként külön. 💳 Egyenleg (⚙️ 🧠 AI-beállítások): gombok a Claude, az OpenAI és a Gemini számlázási oldalához; a

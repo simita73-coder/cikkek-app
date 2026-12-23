@@ -8,6 +8,7 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 
 import { createKategoriaAi } from './kategoria-ai.js';
+import { parseSzabalyok, szabalyokSzoveg, foldHu } from './triage-ful.js';
 
 export const KAT_MAX = 3;
 export const katLista = s => String(s || '').split('|').map(x => x.trim()).filter(Boolean);
@@ -17,25 +18,58 @@ const CSOPORT_JEL = { 'Tudomány': '🔬', 'Természet': '🌿', 'Egészség': '
 export const csoportCim = c => `${CSOPORT_JEL[c] || '🗂'} ${c || 'Egyéb'}`;
 const egySor = s => String(s || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
 
+// v1.23: a felhasználó döntése az egész kategóriáról
+export const KAT_DONTES = { '': '◻️', kell: '✅', nem: '🗑', vegyes: '⚖️' };
+const DONTES_NEV = { '': '◻️ nincs döntés', kell: '✅ kell', nem: '🗑 nem kell', vegyes: '⚖️ vegyes' };
+const DONTES_KOR = ['', 'nem', 'kell', 'vegyes'];
+const dontesOlv = v => { const x = foldHu(v).trim(); return x.startsWith('nem') ? 'nem' : x.startsWith('kell') ? 'kell' : x.startsWith('vegyes') ? 'vegyes' : ''; };
+const szavak = v => [...new Set(egySor(v).split(',').map(x => x.trim()).filter(Boolean))];
+const DONTES_FEJ = `#   döntés: kell | nem | vegyes – a te döntésed az egész témáról (kell: nem törlődik és az AI sem kapja meg · nem: ingyen törlésre
+#           javasolható · vegyes: cikkenként az AI dönt). Csak a ✋ / 🤖 kategóriájú cikkekre számít.
+#   kivételek: vesszővel – ha ilyen szó van a „nem kell” cikkben, az AI nézi meg
+#   indok: egy-két mondat, ezt az AI is megkapja`;
+
+/** v1.23: melyik szabályt melyik kategória veheti át: [{ szabaly, katok, dontes }] */
+export function szabalyAtvetel(szabalyok, lista) {
+  const van = n => lista.filter(k => foldHu(k.nev).trim() === n);
+  const out = [];
+  for (const s of szabalyok) {
+    if (s.atveve) continue;
+    const n = foldHu(s.nev).trim();
+    let katok = van(n);
+    if (!katok.length && n === 'tudomany') katok = lista.filter(k => k.csoport === 'Tudomány');
+    if (!katok.length && /^etel/.test(n)) katok = van('etelek');
+    if (!katok.length && /^egeszseg/.test(n)) katok = [...van('betegsegek'), ...van('gyogyaszat')];
+    katok = katok.filter(k => !k.dontes);
+    if (!katok.length) continue;
+    out.push({ szabaly: s, katok, dontes: s.csoport === 'kell' ? 'kell' : s.csoport === 'nem' || s.kivetelek.length ? 'nem' : 'vegyes' });
+  }
+  return out;
+}
+
 export function parseKategoriak(text) {
   const fej = [], lista = [];
   let a = null;
   for (const sor of String(text || '').replace(/\r/g, '').split('\n')) {
     if (!sor.trim() || sor.trim().startsWith('#')) { if (!lista.length && sor.trim()) fej.push(sor); continue; }
     const f = sor.match(/^\s*\[(.+)]\s*$/);
-    if (f) { a = { nev: tisztaNev(f[1]), csoport: '', leiras: '', tartalek: false, kulcs: [] }; if (a.nev && !lista.some(k => k.nev === a.nev)) lista.push(a); continue; }
+    if (f) { a = { nev: tisztaNev(f[1]), csoport: '', leiras: '', tartalek: false, kulcs: [], dontes: '', kivetelek: [], indok: '' }; if (a.nev && !lista.some(k => k.nev === a.nev)) lista.push(a); continue; }
     const m = sor.match(/^\s*([^:#]{2,20}):\s*(.*)$/);
     if (!a || !m) continue;
     const k = m[1].trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, ''), v = m[2].trim();
     if (k === 'csoport') a.csoport = v;
     else if (k === 'leiras') a.leiras = v;
     else if (k === 'tartalek') a.tartalek = /^i/i.test(v);
+    else if (k === 'dontes') a.dontes = dontesOlv(v);
+    else if (k === 'kivetelek') a.kivetelek = szavak(v);
+    else if (k === 'indok') a.indok = v;
     else if (k === 'kulcsszavak') a.kulcs.push(...v.split(',').map(x => x.trim()).filter(Boolean));
   }
   return { fej, lista };
 }
 export function kategoriakSzoveg({ fej, lista }) {
-  return fej.join('\n') + '\n\n' + lista.map(k => `[${k.nev}]\ncsoport: ${k.csoport}\nleírás: ${k.leiras}\n${k.tartalek ? 'tartalék: igen\n' : ''}kulcsszavak: ${k.kulcs.join(', ')}\n`).join('\n');
+  const f = lista.some(k => k.dontes) && !fej.some(x => /döntés:/.test(x)) ? [...fej, DONTES_FEJ] : fej;
+  return f.join('\n') + '\n\n' + lista.map(k => `[${k.nev}]\ncsoport: ${k.csoport}\nleírás: ${k.leiras}\n${k.tartalek ? 'tartalék: igen\n' : ''}${k.dontes ? `döntés: ${k.dontes}\n` : ''}${(k.kivetelek || []).length ? `kivételek: ${k.kivetelek.join(', ')}\n` : ''}${k.indok ? `indok: ${k.indok}\n` : ''}kulcsszavak: ${k.kulcs.join(', ')}\n`).join('\n');
 }
 
 /**
@@ -49,6 +83,8 @@ export function createKategoriaTab(env) {
   let nezet = '';                 // melyik fájl számai látszanak
   let szerk = null;               // a szerkesztett kategória neve ('' = új), null = zárva
   let fut = false, futKezdet = 0;
+  let szab = [];                  // v1.23: a 🧭 saját szabályok (az átvételhez)
+  const szabUt = () => String(getPath('hr')).replace(/\/[^/]*$/, '') + '/Triage/szabalyaim.txt';
   const listaUt = () => String(getPath('hr')).replace(/\/[^/]*$/, '') + '/kategoriak.txt';
   const fajlok = () => Object.fromEntries(openDbs().map(k => [k, getPath(k)]));
   const nincsNativ = () => typeof NATIVE.kategoriaIndit !== 'function';
@@ -76,6 +112,7 @@ export function createKategoriaTab(env) {
   // ── ⚙️ 🗂 fül ─────────────────────────────────────────────────────────────────
   async function refresh() {
     await betolt();
+    try { const r = await NATIVE.readText({ path: szabUt() }); szab = parseSzabalyok(r && r.exists ? r.text : ''); } catch { szab = []; }
     if (!openDbs().includes(nezet)) nezet = env.act();
     paint(); ai.refresh();
     if (nincsNativ() || !openDbs().length) { $('kat-info').textContent = 'Nincs megnyitott adatbázis.'; return; }
@@ -95,7 +132,9 @@ export function createKategoriaTab(env) {
     // 🧹 régi kategóriák: fájlonként, amíg van mit törölni
     $('kat-regi').innerHTML = openDbs().map(k => env.regiVan(k) ? `<button class="big-btn2" data-kregi="${k}">🧹 ${esc(DB_FILES[k])} – a régi kategóriák törlése</button>` : `<div class="box ok">${esc(DB_FILES[k])}: a régi kategóriák már törölve ✔</div>`).join('');
     $('kat-uj').disabled = fut || !ujDb; $('kat-mind').disabled = fut; $('kat-stop').style.display = fut ? '' : 'none';
-    const sor = (nev, n, cim) => `<div class="kat-sor"><button class="kat-nev" data-kmut="${esc(nev)}"><span>${esc(cim || nev)}</span><b>${d ? fmt(n || 0) : '…'}</b></button>` +
+    paintDontes();
+    const dontes = Object.fromEntries(adat.lista.map(k => [k.nev, k.dontes]));
+    const sor = (nev, n, cim) => `<div class="kat-sor">${nev in dontes ? `<button class="kat-szerk kat-dont" data-kdont="${esc(nev)}" title="A döntésed">${KAT_DONTES[dontes[nev]]}</button>` : '<span class="kat-szerk"></span>'}<button class="kat-nev" data-kmut="${esc(nev)}"><span>${esc(cim || nev)}</span><b>${d ? fmt(n || 0) : '…'}</b></button>` +
       (cim ? '<span class="kat-szerk"></span>' : `<button class="kat-szerk" data-kszerk="${esc(nev)}" title="Szerkesztés">✏️</button>`) + '</div>';
     const ismert = new Set(adat.lista.map(k => k.nev));
     const idegen = [...new Set(Object.values(darab).flatMap(x => Object.keys(x)))].filter(k => !k.startsWith('#') && !ismert.has(k));
@@ -105,7 +144,45 @@ export function createKategoriaTab(env) {
       `<div class="kat-csop">∅</div>${sor('', d && d['#nincs'], 'Nincs kategóriája')}`;
   }
   $('kat-db').addEventListener('click', e => { const b = e.target.closest('[data-kdb]'); if (b) { nezet = b.dataset.kdb; paint(); } });
+  // ── v1.23: ✅ / 🗑 / ⚖️ a döntésed kategóriánként ───────────────────────────────
+  function paintDontes() {
+    const nevek = d => adat.lista.filter(k => k.dontes === d).map(k => esc(k.nev));
+    const sorok = ['nem', 'kell', 'vegyes'].map(d => [d, nevek(d)]).filter(x => x[1].length).map(([d, l]) => `${DONTES_NEV[d]}: <b>${l.join(', ')}</b>`);
+    $('kat-dontesek').innerHTML = sorok.length ? sorok.join('<br>') : 'Még egy kategóriáról sem döntöttél.';
+    const at = szabalyAtvetel(szab, adat.lista), box = $('kat-atvetel');
+    box.style.display = at.length ? '' : 'none';
+    if (at.length) $('kat-atvetel-lista').innerHTML = '↪ <b>A 🧭 Triage szabályaidból átvehető:</b><br>' + at.map(x => `${esc(x.szabaly.nev)} → ${KAT_DONTES[x.dontes]} ${x.katok.map(k => esc(k.nev)).join(', ')}` +
+      (x.dontes === 'nem' && x.szabaly.kivetelek.length ? ` <i>(kivéve: ${esc(x.szabaly.kivetelek.join(', '))})</i>` : '')).join('<br>');
+  }
+  let mentSor = Promise.resolve();            // a gyors egymás utáni koppintások mentése sorban
+  const mentSorban = () => (mentSor = mentSor.catch(() => {}).then(mentLista));
+  async function dontesValt(nev) {
+    const k = adat.lista.find(x => x.nev === nev); if (!k) return;
+    const regi = k.dontes;
+    k.dontes = DONTES_KOR[(DONTES_KOR.indexOf(k.dontes) + 1) % DONTES_KOR.length];
+    paint();
+    try { await mentSorban(); toast(`${k.nev}: ${DONTES_NEV[k.dontes]}`, 1500); }
+    catch (e) { k.dontes = regi; paint(); toast('❌ ' + errText(e), 5000); }
+  }
+  $('kat-atvesz').onclick = async () => {
+    const at = szabalyAtvetel(szab, adat.lista); if (!at.length) return;
+    $('kat-atvesz').disabled = true;
+    try {
+      for (const { szabaly: s, katok, dontes } of at) {
+        const indok = [s.indoklas, s.igen && `Kell, ha: ${s.igen}`, s.nem && `Nem kell, ha: ${s.nem}`, ...s.peldak.map(p => `Példa (${p.jo ? 'kell' : 'nem kell'}): ${p.cim}`)].filter(Boolean).join(' · ');
+        for (const k of katok) Object.assign(k, { dontes, kivetelek: dontes === 'nem' ? [...s.kivetelek] : [], indok: egySor(indok) });
+      }
+      await mentSorban();
+      for (const x of at) x.szabaly.atveve = x.katok.map(k => k.nev).join(', ');
+      await NATIVE.writeText({ path: szabUt(), text: szabalyokSzoveg(szab) });
+      if (env.szabalyValtozott) await env.szabalyValtozott();
+      toast(`↪ ${at.length} szabály átvéve`, 3000);
+    } catch (e) { toast('❌ ' + errText(e), 5000); }
+    $('kat-atvesz').disabled = false;
+    paint();
+  };
   $('kat-lista').addEventListener('click', e => {
+    const dt = e.target.closest('[data-kdont]'); if (dt) { dontesValt(dt.dataset.kdont); return; }
     const s = e.target.closest('[data-kszerk]'); if (s) { nyitSzerk(s.dataset.kszerk); return; }
     const m = e.target.closest('[data-kmut]'); if (m) env.mutat(nezet, m.dataset.kmut);
   });
@@ -167,6 +244,7 @@ export function createKategoriaTab(env) {
     $('kat-sz-leiras').value = k ? k.leiras : '';
     $('kat-sz-kulcs').value = k ? k.kulcs.join(', ') : '';
     $('kat-sz-tart').checked = !!(k && k.tartalek);
+    dontesGomb(k ? k.dontes : ''); $('kat-sz-kiv').value = k ? k.kivetelek.join(', ') : ''; $('kat-sz-indok').value = k ? k.indok : '';
     $('kat-sz-ossze').innerHTML = '<option value="">– válassz –</option>' + adat.lista.filter(x => x.nev !== nev).map(x => `<option value="${esc(x.nev)}">${esc(x.nev)}</option>`).join('');
     $('kat-sz-tobbi').style.display = uj ? 'none' : '';
     $('kat-sz-ment').textContent = idegen ? '💾 Felvétel a listára' : '💾 Mentés';
@@ -175,6 +253,8 @@ export function createKategoriaTab(env) {
   const zarSzerk = () => { szerk = null; env.closeModal('katszerk-modal-overlay'); };
   const csopValt = () => { $('kat-sz-ujcsop').style.display = $('kat-sz-csop').value === '+' ? '' : 'none'; };
   $('kat-sz-csop').onchange = csopValt;
+  const dontesGomb = d => { document.querySelectorAll('#kat-sz-dontes button').forEach(b => b.classList.toggle('on', b.dataset.kd === d)); $('kat-sz-kivdoboz').style.display = d === 'nem' ? '' : 'none'; };
+  $('kat-sz-dontes').addEventListener('click', e => { const b = e.target.closest('[data-kd]'); if (b) dontesGomb(b.classList.contains('on') ? '' : b.dataset.kd); });
   $('kat-ujkat').onclick = async () => { if (!betoltve) await betolt(); nyitSzerk(''); };
   async function cserel(regi, uj) {
     const r = await NATIVE.kategoriaCsere({ ...fajlok(), regi, uj });
@@ -200,6 +280,7 @@ export function createKategoriaTab(env) {
     const n = atnevez ? await cserel(szerk, nev) : 0;
     if (!k) { k = {}; const i = adat.lista.map(x => x.csoport).lastIndexOf(cs); adat.lista.splice(i < 0 ? adat.lista.length : i + 1, 0, k); }
     Object.assign(k, { nev, csoport: cs, leiras: egySor($('kat-sz-leiras').value), tartalek: $('kat-sz-tart').checked,
+      dontes: (document.querySelector('#kat-sz-dontes button.on') || { dataset: { kd: '' } }).dataset.kd, kivetelek: szavak($('kat-sz-kiv').value), indok: egySor($('kat-sz-indok').value),
       kulcs: [...new Set(egySor($('kat-sz-kulcs').value).split(',').map(x => x.trim()).filter(Boolean))] });
     await mentLista();
     return szerk === '' ? `➕ ${nev} felvéve – a 🔁 gomb viszi rá a meglévő cikkekre` : atnevez ? `✏️ ${szerk} → ${nev}: ${fmt(n)} cikken átírva` : '💾 Mentve';
@@ -260,5 +341,5 @@ export function createKategoriaTab(env) {
     } catch { return { kat: '', kat_ki: '' }; }
   }
 
-  return { betolt, refresh, lista, csoportok, valaszto, egy };
+  return { betolt, refresh, lista, csoportok, valaszto, egy, dontesek: () => adat.lista.filter(k => k.dontes) };
 }

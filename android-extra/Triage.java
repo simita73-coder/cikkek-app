@@ -179,6 +179,7 @@ public final class Triage {
         public String igen = "";
         public String nem = "";
         public List<String[]> peldak = new ArrayList<>();   // {"+" / "-", cím, webcím}
+        public String atveve = "";           // v1.23: melyik kategória vette át – már csak a be nem sorolt cikkekre számít
     }
 
     static final Pattern FEJ = Pattern.compile("^\\s*\\[(.+)]\\s*$");
@@ -231,6 +232,8 @@ public final class Triage {
                 akt.igen = v;
             } else if (k.equals("nem") || k.equals("nem kell ha")) {
                 akt.nem = v;
+            } else if (k.equals("atveve")) {
+                akt.atveve = v;
             } else if (k.startsWith("pelda")) {
                 String jel = nyers.endsWith("-") ? "-" : "+";
                 int i = v.lastIndexOf(" | ");
@@ -300,6 +303,30 @@ public final class Triage {
         return 1;
     }
 
+    /** v1.23: a be nem olvadt szabályok (a 🗂 kategóriával rendelkező cikkekre csak ezek számítanak). */
+    static List<Szabaly> atNemVett(List<Szabaly> l) {
+        List<Szabaly> out = new ArrayList<>();
+        for (Szabaly s : l) {
+            if (s.atveve.isEmpty()) {
+                out.add(s);
+            }
+        }
+        return out;
+    }
+
+    /** v1.23: a kategória szerint törölhető cikket védi-e egy illő szabály (kell / attól függ, vagy benne van a kivétel-szava). */
+    static boolean vedi(List<Szabaly> mind, String hol, String holKiv) {
+        for (Szabaly s : mind) {
+            if (illikBarmelyik(hol, s.kulcsszavak) && !("nem".equals(s.csoport) || !s.kivetelek.isEmpty() && "fugg".equals(s.csoport))) {
+                return true;
+            }
+            if (illikBarmelyik(hol, s.kulcsszavak) && illikBarmelyik(holKiv, s.kivetelek)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static boolean torolheto(Szabaly r, List<Szabaly> illoMind, String holKiv) {
         if (r.kivetelek.isEmpty() || illikBarmelyik(holKiv, r.kivetelek)) {
             return false;
@@ -366,6 +393,9 @@ public final class Triage {
         }
         StringBuilder b = new StringBuilder();
         for (Szabaly s : sz) {
+            if (!s.atveve.isEmpty()) {
+                continue;                    // v1.23: a kategória döntése tartalmazza (Kategoria.dontesSzoveg)
+            }
             b.append("- ").append(CSOPORT.getOrDefault(s.csoport, s.csoport)).append(" – ").append(s.nev);
             if (!s.kulcsszavak.isEmpty()) {
                 b.append(" (kulcsszavak: ").append(String.join(", ", s.kulcsszavak)).append(')');
@@ -651,6 +681,7 @@ public final class Triage {
         public String osszefoglalo = "";
         public String dontes = "";           // a saját döntésed (a pontosságméréshez), egyébként üres
         public String url = "";              // v1.16: a szabályok a webcímben is keresnek
+        public boolean aiKat;                // v1.23: a kategóriát te vagy az AI adta
     }
 
     public static String besorolUser(Cikk c, List<Szabaly> illo, String hasonlo) {

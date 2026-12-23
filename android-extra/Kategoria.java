@@ -48,6 +48,11 @@ public final class Kategoria {
         public String leiras = "";
         public boolean tartalek;
         public List<String> kulcsszavak = new ArrayList<>();
+        // v1.23: a felhasználó döntése az egész kategóriáról – "" (nincs) | kell | nem | vegyes
+        public String dontes = "";
+        public List<String> kivetelek = new ArrayList<>();   // összehajtva; ilyen szóval a „nem kell” cikk az AI-hoz megy
+        public String kivNyers = "";
+        public String indok = "";
     }
 
     static final Pattern FEJ = Pattern.compile("^\\s*\\[(.+)]\\s*$");
@@ -91,6 +96,19 @@ public final class Kategoria {
                         akt.kulcsszavak.add(w.trim());
                     }
                 }
+            } else if (k.equals("dontes")) {
+                String d = Tartalom.fold(v).trim();
+                akt.dontes = d.startsWith("nem") ? "nem" : d.startsWith("kell") ? "kell" : d.startsWith("vegyes") ? "vegyes" : "";
+            } else if (k.equals("kivetelek")) {
+                akt.kivNyers = v;
+                for (String w : v.split(",")) {
+                    String x = Tartalom.fold(w).trim();
+                    if (!x.isEmpty()) {
+                        akt.kivetelek.add(x);
+                    }
+                }
+            } else if (k.equals("indok")) {
+                akt.indok = v;
             }
         }
         return new ArrayList<>(l.values());
@@ -147,6 +165,118 @@ public final class Kategoria {
             b.append(b.length() == 0 ? "|" : "").append(n).append('|');
         }
         return b.toString();
+    }
+
+    // ── v1.23: a felhasználó döntése kategóriánként ─────────────────────────────
+
+    /** Nincs róla döntés · AI dönt cikkenként · ingyen törlésre javasolható · kell (se AI, se törlés). */
+    static final int S_NINCS = 0;
+    static final int S_AI = 1;
+    static final int S_NEM = 2;
+    static final int S_KELL = 3;
+
+    /** A kategóriákról hozott döntések. */
+    static final class Dontesek {
+        final Map<String, Kat> m = new HashMap<>();
+
+        Dontesek(List<Kat> l) {
+            for (Kat k : l) {
+                if (!k.dontes.isEmpty()) {
+                    m.put(k.nev, k);
+                }
+            }
+        }
+
+        boolean van() {
+            return !m.isEmpty();
+        }
+
+        /**
+         * Egy cikk sorsa a (✋ / 🤖) kategóriái szerint. nevek: „Sport, Baleset”; holKiv: Triage.holKivetel(…).
+         * Ha bármelyik ✅ kell → kell. Ha mind 🗑 nem kell → törlésre javasolható, kivétel-szóval az AI-hoz megy.
+         * Különben ha van köztük ⚖️ vegyes → AI. Különben nincs döntés (pl. „Sport, Zene”, ha a Zenéről nem döntöttél).
+         */
+        int sors(String nevek, String holKiv) {
+            int nem = 0;
+            int db = 0;
+            boolean vegyes = false;
+            boolean kivetel = false;
+            for (String n : (nevek == null ? "" : nevek).split(",")) {
+                if (n.trim().isEmpty()) {
+                    continue;
+                }
+                db++;
+                Kat k = m.get(n.trim());
+                if (k == null) {
+                    continue;
+                }
+                if (k.dontes.equals("kell")) {
+                    return S_KELL;
+                }
+                if (k.dontes.equals("vegyes")) {
+                    vegyes = true;
+                } else {
+                    nem++;
+                    kivetel |= Triage.illikBarmelyik(holKiv, k.kivetelek);
+                }
+            }
+            if (db > 0 && nem == db) {
+                return kivetel ? S_AI : S_NEM;
+            }
+            return vegyes ? S_AI : S_NINCS;
+        }
+
+        /** Az illő kategóriák az AI-nak, a szabályokkal azonos alakban. */
+        List<Triage.Szabaly> illo(String nevek) {
+            List<Triage.Szabaly> l = new ArrayList<>();
+            for (String n : (nevek == null ? "" : nevek).split(",")) {
+                Kat k = m.get(n.trim());
+                if (k != null) {
+                    Triage.Szabaly s = new Triage.Szabaly();
+                    s.nev = k.nev + " kategória";
+                    s.csoport = k.dontes.equals("vegyes") ? "fugg" : k.dontes;
+                    l.add(s);
+                }
+            }
+            return l;
+        }
+    }
+
+    /** A kategóriákról hozott döntések az AI-nak (a saját szabályok mellé); üres, ha nincs. */
+    static String dontesSzoveg(List<Kat> l) {
+        StringBuilder b = new StringBuilder();
+        String[][] cs = {{"kell", "KELL"}, {"nem", "NEM KELL"}, {"vegyes", "ATTÓL FÜGG"}};
+        for (String[] c : cs) {
+            List<String> rovid = new ArrayList<>();
+            StringBuilder hosszu = new StringBuilder();
+            for (Kat k : l) {
+                if (!k.dontes.equals(c[0])) {
+                    continue;
+                }
+                if (k.indok.isEmpty() && k.kivetelek.isEmpty()) {
+                    rovid.add(k.nev);
+                    continue;
+                }
+                hosszu.append("- ").append(c[1]).append(" – ").append(k.nev).append(" téma");
+                if (!k.indok.isEmpty()) {
+                    hosszu.append(": ").append(k.indok);
+                }
+                if (!k.kivetelek.isEmpty()) {
+                    hosszu.append("\n    Kivétel-szavak (ha ilyen van a címben, érdemes alaposan megnézni): ").append(k.kivNyers);
+                }
+                hosszu.append('\n');
+            }
+            if (!rovid.isEmpty()) {
+                b.append("- ").append(c[1]).append(" – ezek a témák: ").append(String.join(", ", rovid)).append('\n');
+            }
+            b.append(hosszu);
+        }
+        return b.toString().trim();
+    }
+
+    /** SQL-feltétel: a cikk kategóriáját te vagy az AI adta (a 🔎 kulcsszavas nem számít). */
+    static String aiKatSql(SQLiteDatabase d) {
+        return vanOszlop(d) ? "(COALESCE(kat_ki, '') IN ('en', 'ai') AND COALESCE(kat, '') <> '')" : "0";
     }
 
     // ── v1.22: az AI válaszának ellenőrzése – csak a listán lévő szó marad ──────

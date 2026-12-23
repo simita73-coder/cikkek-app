@@ -10,7 +10,7 @@ import { createSettingsTabs } from './settings-tabs.js';
 import { createGyujtoTab } from './gyujto-ful.js';
 import { createTartalomTab } from './tartalom-ful.js';
 import { createModellLista } from './modell-lista.js';
-import { createTriageTab, illoSzabalyok, szabalyIndok, CSOPORT_NEV, foldHu, foldMinta } from './triage-ful.js';
+import { createTriageTab, ervenyesSzabalyok, illoSzabalyok, szabalyIndok, CSOPORT_NEV, foldHu, foldMinta } from './triage-ful.js';
 import { ALAP_FEEDS } from './alap-feeds.js';
 import { createMhtml, mhtmlOsszegzes } from './mhtml.js';
 import { createMhtmlTomeg } from './mhtml-tomeg.js';
@@ -354,9 +354,11 @@ function showModal(id) {
   if (!modalStack.includes(id)) modalStack.push(id);
   $(id).classList.add('show');
 }
+const modalZaras = {};                  // v1.23: ami egy ablak bezárásakor (✕, Vissza gomb, mellé koppintás) lefut
 function closeModal(id) {
   $(id).classList.remove('show');
   const i = modalStack.indexOf(id); if (i >= 0) modalStack.splice(i, 1);
+  if (i >= 0 && modalZaras[id]) modalZaras[id]();
 }
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => closeModal(b.dataset.close)));
 document.querySelectorAll('.modal-overlay').forEach(o => o.addEventListener('click', e => { if (e.target === o) closeModal(o.id); }));
@@ -569,15 +571,17 @@ for (const kind of ['del', 'read']) {
 // ── 👁 Szúrópróba-lista (v1.18): cím, webcím, tartalom; koppintás: kivesz (⚖️), hosszú nyomás: megnyit ────
 const KV_JEL = "CASE WHEN TRIM(COALESCE(ai_detail, '')) IN ('', '{}') THEN '{\"kv\":1}' ELSE substr(TRIM(ai_detail), 1, length(TRIM(ai_detail)) - 1) || ',\"kv\":1}' END";
 const KV_LE = "replace(replace(COALESCE(ai_detail, ''), ',\"kv\":1', ''), '\"kv\":1', '')";
-const szp = { kind: null, cond: '', params: [], lap: 0, ki: new Set(), db: 0 };
+const szp = { kind: null, cond: '', params: [], lap: 0, ki: new Set(), db: 0, dont: new Map(), act: '' };      // v1.23: dont: id → a te döntésed (torolni / olvasni)
 const urlRovid = u => String(u || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/[?#].*$/, '');
 function szpFej() {
-  const n = szp.db - szp.ki.size;
+  const n = szp.db - szp.ki.size - szp.dont.size, del = szp.kind === 'del';
   $('szp-fej').innerHTML = `${szp.kind === 'del' ? '🗑 törölni' : '📖 olvasni'} · szint: ${esc(bulkSzintek(szp.kind).join(', '))} · <b>${fmt(szp.db)}</b> cikk` +
-    (szp.ki.size ? ` · ⚖️ kivéve: <b>${fmt(szp.ki.size)}</b>` : '') + '<br>Koppintás: kivesz / visszatesz · hosszú nyomás: megnyitja a cikket';
+    (szp.ki.size ? ` · ⚖️ később: <b>${fmt(szp.ki.size)}</b>` : '') + (szp.dont.size ? ` · ✋ ${del ? '📖 olvasásra' : '🗑 törlésre'}: <b>${fmt(szp.dont.size)}</b>` : '') +
+    `<br>${del ? '<b>📖</b> = mégis kell, olvasásra kerül' : '<b>🗑</b> = nem kell, a lista bezárásakor törlődik'} · még egy nyomás visszavonja<br>Koppintás a címre: ⚖️ később döntök · hosszú nyomás: megnyitja a cikket`;
   const btn = $('szp-run');
   btn.className = szp.kind === 'del' ? 'big-btn danger' : 'big-btn blue2';
-  btn.textContent = `${bulkFelirat(szp.kind)} (${fmt(n)} cikk${szp.ki.size ? `, ${fmt(szp.ki.size)} kivéve` : ''})`;
+  const kv = szp.ki.size + szp.dont.size;
+  btn.textContent = `${bulkFelirat(szp.kind)} (${fmt(n)} cikk${kv ? `, ${fmt(kv)} kivéve` : ''})`;
   btn.disabled = n <= 0;
 }
 async function szpLap() {
@@ -588,11 +592,11 @@ async function szpLap() {
   const kezd = (szp.lap - 1) * 200;
   for (const [i, [id, cim, url, note, pont]] of rows.entries()) {
     const d = document.createElement('div');
-    d.className = 'szp-sor' + (szp.ki.has(Number(id)) ? ' ki' : '');
+    d.className = 'szp-sor';
     d.dataset.id = id; d.dataset.url = url;
     const n = String(note).trim();
     d.dataset.szint = szintBol(pont);
-    d.innerHTML = `<div class="szp-t"><span class="szp-sz">${kezd + i + 1}.</span>${esc(cim)}</div><div class="szp-u">${esc(urlRovid(url))}</div>` +
+    d.innerHTML = `<button class="szp-d" title="${szp.kind === 'del' ? 'Olvasásra' : 'Törlés'}">${szp.kind === 'del' ? '📖' : '🗑'}</button><div class="szp-t"><span class="szp-sz">${kezd + i + 1}.</span>${esc(cim)}</div><div class="szp-u">${esc(urlRovid(url))}</div>` +
       (n ? `<div class="szp-n">${esc(n)}</div>${n.length > 160 ? '<div class="szp-tb">▾ több</div>' : ''}` : '');
     box.appendChild(d);
   }
@@ -601,7 +605,7 @@ async function szpLap() {
 }
 async function szpNyit(kind) {
   const l = bulkSzintek(kind); if (!l.length || !DBS[act].open) return;
-  Object.assign(szp, { kind, cond: aiBulkCond(l), params: [bulkDec(kind)], lap: 0, ki: new Set() });
+  Object.assign(szp, { kind, cond: aiBulkCond(l), params: [bulkDec(kind)], lap: 0, ki: new Set(), dont: new Map(), act });
   try {
     szp.db = await qVal(act, `SELECT COUNT(*) FROM bookmarks WHERE ${szp.cond}`, szp.params);
     $('szp-cim').textContent = `👁 Szúrópróba – ${kind === 'del' ? '🗑 törölni' : '📖 olvasni'}`;
@@ -611,8 +615,36 @@ async function szpNyit(kind) {
     szpFej();
   } catch (e) { toast('❌ ' + errText(e), 4000); }
 }
+// v1.23: a sor gombja – a te döntésed (✋). A 🗑 cikk a lista bezárásakor törlődik véglegesen; addig még egy nyomás visszavonja.
+async function szpDont(sor) {
+  const id = Number(sor.dataset.id), be = !szp.dont.has(id), dec = szp.kind === 'del' ? 'olvasni' : 'torolni';
+  if (be && dec === 'torolni' && !needNaplo()) return;
+  const now = tsNow();
+  try {
+    const r = be
+      ? await run(act, "UPDATE bookmarks SET decision = ?, decided_by = 'en', decided_at = ?, updated_at = ? WHERE id = ? AND COALESCE(decision, '') = ''", [dec, now, now, id])
+      : await run(act, "UPDATE bookmarks SET decision = '', decided_by = '', decided_at = '', updated_at = ? WHERE id = ? AND decision = ? AND decided_by = 'en'", [now, id, dec]);
+    if (!r.changes) { toast('⚠️ Erről a cikkről közben máshol döntöttél', 3000); return; }
+    if (act === 'hr') await run(act, 'INSERT OR IGNORE INTO valtozott (uid) SELECT uid FROM bookmarks WHERE id = ?', [id]);
+    if (be) { szp.dont.set(id, dec); if (szp.ki.has(id)) { szp.ki.delete(id); sor.classList.remove('ki'); await run(act, `UPDATE bookmarks SET ai_detail = ${KV_LE} WHERE id = ?`, [id]); } } else szp.dont.delete(id);
+    sor.classList.toggle(dec === 'torolni' ? 'dt' : 'dk', be);
+    sor.querySelector('.szp-d').textContent = be ? '↩' : dec === 'torolni' ? '🗑' : '📖';
+    szpFej();
+  } catch (e) { toast('❌ ' + errText(e), 4000); }
+}
+modalZaras['szp-overlay'] = async () => {
+  const kind = szp.kind, db = szp.act, l = [...szp.dont];
+  szp.dont = new Map();
+  try {
+    const tor = l.filter(x => x[1] === 'torolni').map(x => x[0]);
+    for (let i = 0; i < tor.length; i += 500) await removeRows(db, `id IN (${tor.slice(i, i + 500).join(',')}) AND decision = 'torolni' AND decided_by = 'en' AND COALESCE(protected, 0) <> 1`);
+    if (l.length) { lastAction = null; toast(tor.length ? `🗑 Törölve: ${fmt(tor.length)} cikk` : `📖 Olvasásra: ${fmt(l.length)} cikk`, 3000); await loadRecords(cur ? cur.id : undefined); }
+  } catch (e) { toast('❌ ' + errText(e), 5000); }
+  scheduleStats(0); if (kind) { refreshBulk('del'); refreshBulk('read'); }
+};
 async function szpKivesz(sor) {
   const id = Number(sor.dataset.id), ki = !szp.ki.has(id);
+  if (szp.dont.has(id)) { toast('✋ Erről már döntöttél – a ↩ gomb visszavonja', 2500); return; }
   try {
     await run(act, `UPDATE bookmarks SET ai_detail = ${ki ? KV_JEL : KV_LE} WHERE id = ?`, [id]);
     if (ki) szp.ki.add(id); else szp.ki.delete(id);
@@ -624,7 +656,7 @@ async function szpKivesz(sor) {
   const box = $('szp-lista');
   let tartas = null, hosszu = false, x0 = 0, y0 = 0;
   box.addEventListener('pointerdown', ev => {
-    const sor = ev.target.closest('.szp-sor'); if (!sor) return;
+    const sor = ev.target.closest('.szp-sor'); if (!sor || ev.target.closest('.szp-d')) return;
     hosszu = false; x0 = ev.clientX; y0 = ev.clientY;
     tartas = setTimeout(async () => {
       hosszu = true; tartas = null;
@@ -638,6 +670,7 @@ async function szpKivesz(sor) {
   box.addEventListener('contextmenu', ev => ev.preventDefault());
   box.addEventListener('click', ev => {
     const sor = ev.target.closest('.szp-sor'); if (!sor) return;
+    if (ev.target.closest('.szp-d')) { szpDont(sor); return; }
     if (hosszu) { hosszu = false; return; }
     if (ev.target.closest('.szp-tb')) {
       const n = sor.querySelector('.szp-n'); const nyit = !n.classList.contains('nyit');
@@ -699,7 +732,14 @@ $('szp-run').onclick = async () => {
   if (await runBulk(szp.kind)) closeModal('szp-overlay');
   else { refreshBulk(szp.kind); }
 };
-$('szp-overlay').querySelector('[data-close]').addEventListener('click', () => { refreshBulk(szp.kind); scheduleStats(0); });
+
+// v1.23: amíg a Triage fut, az 🤖 AI fül számai maguktól nőnek – és ki is írjuk, hogy miért
+let bulkFrissult = 0;
+function paintBulkFut() {
+  const a = triageTab.allapot(), fut = !!(a && a.fut && !['profil', 'megjegyzes'].includes(a.feladat));
+  $('bulk-fut').style.display = fut ? '' : 'none';
+  if (fut) $('bulk-fut').innerHTML = `🧭 <b>A Triage éppen fut</b>${a.futOssz ? ` (${fmt(a.futDb || 0)} / ${fmt(a.futOssz)})` : ''} – ezért nőnek a számok. Leállítás: 🧭 Triage fül.`;
+}
 
 $('ai-limit-apply').onclick = () => {
   const v = parseSzint($('ai-limit').value);
@@ -712,7 +752,7 @@ $('ai-limit-apply').onclick = () => {
 function refreshTab(tab) {
   if (tab === 'files') refreshPerm();
   else if (tab === 'mhtml') { refreshMhtmlSummary(); mhtml.refresh(); mhtTomeg.refresh(); }
-  else if (tab === 'ai') { refreshBulk('del'); refreshBulk('read'); }
+  else if (tab === 'ai') { refreshBulk('del'); refreshBulk('read'); paintBulkFut(); triageTab.frissitAllapot().then(paintBulkFut); }
   else if (tab === 'del') { refreshDeletableCount(); refreshFixCount(); }
   else if (tab === 'naplo') naploTab.refresh();
   else if (tab === 'csere') { /* v1.8: csak az összevonás maradt – nincs mit frissíteni */ }
@@ -1038,10 +1078,11 @@ function paintCard(r) {
       (r.ai_reason ? `<div class="ai-why">${esc(r.ai_reason)}</div>` : '') + '</div>';
   }
   // v1.8: 🧩 az illő saját szabályok, 🆕 új eset (nincs rá szabály és hasonló indokolt döntés)
-  const illo = illoSzabalyok(triageTab.szabalyok(), r.orig_title || r.title, r.custom_tags || r.tags, katTriage(r), r.url);
+  const katD = ['en', 'ai'].includes(r.kat_ki) ? katTab.dontesek().filter(k => String(r.kat || '').includes(`|${k.nev}|`)) : [];      // v1.23
+  const illo = illoSzabalyok(ervenyesSzabalyok(triageTab.szabalyok(), r), r.orig_title || r.title, r.custom_tags || r.tags, katTriage(r), r.url);
   let ujEset = false; try { ujEset = JSON.parse(r.ai_detail || '{}').uj === 1; } catch { /* nincs */ }
-  if (illo.length || ujEset) {
-    th += `<div class="card-szab">${illo.map(x => `🧩 ${esc(x.nev)} → ${esc(CSOPORT_NEV[x.csoport] || x.csoport)}`).join(' · ')}${ujEset && !illo.length ? '🆕 Új eset – nincs rá szabály és hasonló indokolt döntés: érdemes indokolni' : ''}</div>`;
+  if (illo.length || katD.length || ujEset) {
+    th += `<div class="card-szab">${[...katD.map(k => `🗂 ${esc(k.nev)} → ${{ kell: '✅ kell', nem: '🗑 nem kell', vegyes: '⚖️ vegyes' }[k.dontes]}`), ...illo.map(x => `🧩 ${esc(x.nev)} → ${esc(CSOPORT_NEV[x.csoport] || x.csoport)}`)].join(' · ')}${ujEset && !illo.length && !katD.length ? '🆕 Új eset – nincs rá szabály és hasonló indokolt döntés: érdemes indokolni' : ''}</div>`;
   }
   $('card-tri').innerHTML = th;
 
@@ -1380,7 +1421,7 @@ async function doDecide(decision, by = 'en') {
     const off = r.decision === decision && by === 'en';
     let reason = $('reason-input').value.trim();
     // v1.8: ha nem írtál indoklást, és illik rá egy saját szabály, annak az indoka kerül a cikkhez (🧭 Triage – kapcsolható)
-    if (!reason && !off && triageTab.autoIndokBe()) reason = szabalyIndok(triageTab.szabalyok(), decision, r.orig_title || r.title, r.custom_tags || r.tags, katTriage(r), r.url);
+    if (!reason && !off && triageTab.autoIndokBe()) reason = szabalyIndok(ervenyesSzabalyok(triageTab.szabalyok(), r), decision, r.orig_title || r.title, r.custom_tags || r.tags, katTriage(r), r.url);
     lastAction = { type: 'state', snap: snapOf(r) };
     await saveState(r, off ? { decision: '', decided_by: '', decided_at: '', reason } : { decision, decided_by: by, decided_at: tsNow(), reason });
     scheduleStats();
@@ -2075,6 +2116,7 @@ const setTabs = createSettingsTabs({ $, lsGet, lsSet, onShow: refreshTab });
 
 // ── 🗂 kategóriák (⚙️ 🗂 fül + a kártya választója) – lásd kategoria-ful.js és android-extra/Kategoria.java ──
 const katTab = createKategoriaTab({
+  szabalyValtozott: () => triageTab.szabalyBetolt(),      // v1.23: az átvett szabályok
   $, NATIVE, toast, fmt, esc, errText, getPath, openDbs, act: () => act, DB_FILES, DB_NAMES, alap: ALAP_KATEGORIAK, showModal, closeModal, lsGet, lsSet,
   // v1.22: 🧹 a régi kategóriák törlése (mentés nélkül nem indul)
   regiVan: db => !DBS[db].regiNelkul,
@@ -2127,6 +2169,14 @@ const triageTab = createTriageTab({
   // a szabályok vagy a döntések változtak: a látott kártya és a számok frissülnek
   onValtozas: csakKartya => { if (currentRec()) renderCard(); if (!csakKartya) scheduleStats(0); },
   aiLimit: () => aiLimit,
+  // v1.23: a kategóriák döntései, és az 🤖 AI fül számai futás közben (legfeljebb 5 másodpercenként)
+  katDontesek: () => katTab.dontesek(), katBetolt: () => katTab.betolt(),
+  onFut: () => {
+    if (!$('settings-modal-overlay').classList.contains('show') || setTabs.current() !== 'ai') return;
+    paintBulkFut();
+    if (Date.now() - bulkFrissult < 5000 || $('szp-overlay').classList.contains('show')) return;
+    bulkFrissult = Date.now(); refreshBulk('del'); refreshBulk('read');
+  },
   act: () => act,
   naploNyitva: () => naplo.isOpen(),
   // v1.17: 🗑 a kijelölt szabályok kivétel-szó nélküli cikkeinek tömeges törlése – biztonsági mentés, majd adagonként:

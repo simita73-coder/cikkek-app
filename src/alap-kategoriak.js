@@ -7,6 +7,10 @@ export const ALAP_KATEGORIAK = `# Cikkek – kategóriák. Egy cikk legfeljebb 3
 #                *háború: a szó belsejében is (világháború) · /sport vagy valami.hu: a webcímben ·
 #                ?orosz: gyenge szó, csak akkor számít, ha más kategória nem illik rá
 #   tartalék: igen – csak akkor kapja meg a cikk, ha más kategória nem illik rá
+#   döntés: kell | nem | vegyes – a te döntésed az egész témáról (kell: nem törlődik és az AI sem kapja meg · nem: ingyen törlésre
+#           javasolható · vegyes: cikkenként az AI dönt). Csak a ✋ / 🤖 kategóriájú cikkekre számít.
+#   kivételek: vesszővel – ha ilyen szó van a „nem kell” cikkben, az AI nézi meg
+#   indok: egy-két mondat, ezt az AI is megkapja
 
 [Űrkutatás]
 csoport: Tudomány

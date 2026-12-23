@@ -1127,7 +1127,7 @@ public class CikkPlugin extends Plugin {
     private static final String[] TRIAGE_BOOL = {"forr_hr", "forr_hb", "forr_bm", "forr_naplo", "d_indok", "d_nelkul", "d_aiok",
         "cel_hr", "cel_hb", "cel_bm", "csakTartalom", "veletlen", "dontottekIs", "ai_openai", "ai_claude", "ai_gemini", "lepcsos"};
     private static final String[] TRIAGE_STR = {"hrPath", "hbPath", "bmPath", "naploPath", "triageDir",
-        "m_openai", "m_claude", "m_gemini", "pm_openai", "pm_claude", "pm_gemini", "arak", "szabalySzuro"};
+        "m_openai", "m_claude", "m_gemini", "pm_openai", "pm_claude", "pm_gemini", "arak", "szabalySzuro", "lancIdk"};
     private static final Object[][] TRIAGE_INT = {{"adag", 100, 50000}, {"db", 1, 500000}, {"hasonlo", 0, 20},
         {"kerdesHatar", 0, 100}, {"kerdesMax", 0, 1000}, {"megjMax", 1, 100000}, {"lepcsoHatar", 0, 100},
         {"kerdesSzint", 1, 5}, {"lepcsoSzint", 1, 5}};
@@ -1186,6 +1186,7 @@ public class CikkPlugin extends Plugin {
             Intent i = new Intent(getContext(), TriageSzolgaltatas.class);
             i.setAction(TriageSzolgaltatas.M_INDIT);
             i.putExtra("feladat", call.getString("feladat", "javaslat"));
+            i.putExtra("indito", call.getString("indito", ""));              // v1.23: te | lanc
             ContextCompat.startForegroundService(getContext(), i);
             call.resolve();
         } catch (Exception e) {
@@ -1995,6 +1996,45 @@ public class CikkPlugin extends Plugin {
                 call.reject(msg(e));
             }
         }, "szabaly-javaslat").start();
+    }
+
+    /** v1.23: 🗂 a kategóriákról hozott döntések számai: {torolheto, ai, kell}. */
+    @PluginMethod
+    public void triageKategoriaSzamok(PluginCall call) {
+        new Thread(() -> {
+            try {
+                int[] n = TriageSzolgaltatas.kategoriaSzamok(getContext());
+                JSObject o = new JSObject();
+                o.put("torolheto", n[0]);
+                o.put("ai", n[1]);
+                o.put("kell", n[2]);
+                call.resolve(o);
+            } catch (Exception e) {
+                call.reject(msg(e));
+            }
+        }, "kategoria-szamok").start();
+    }
+
+    /** v1.23 ② 🗂: a csupa 🗑 kategóriájú cikkek „törölni · 5” javaslatot kapnak (AI nélkül). */
+    @PluginMethod
+    public void triageKategoriaJavaslat(PluginCall call) {
+        if (TriageSzolgaltatas.fut()) {
+            call.reject("Fut egy Triage-feladat – várd meg a végét");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                long n = 0;
+                for (int x : TriageSzolgaltatas.kategoriaJavaslat(getContext()).values()) {
+                    n += x;
+                }
+                JSObject o = new JSObject();
+                o.put("db", n);
+                call.resolve(o);
+            } catch (Exception e) {
+                call.reject(msg(e));
+            }
+        }, "kategoria-javaslat").start();
     }
 
     // ══════════════════════════════════════════════════════════════════════════

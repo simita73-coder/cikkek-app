@@ -394,8 +394,21 @@ details.tg-reszlet[open]>summary::before{content:"▾ "}
 .szp-sor .szp-sz{display:inline-block;min-width:18px;text-align:right;font-weight:600;margin-right:6px;font-size:.85em;color:var(--txt3)}
 .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(255,255,255,.05)}
 body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
-.szp-sor.ki{opacity:.45}
-.szp-sor.ki .szp-t{text-decoration:line-through}
+.szp-sor{position:relative}
+.szp-lista .szp-sor:has(.szp-d){padding-right:62px}
+.szp-d{position:absolute;right:8px;top:8px;width:46px;height:44px;border:1px solid var(--border2);border-radius:var(--r2);background:var(--bg3);color:var(--txt);font-size:19px}
+.szp-d:active{opacity:.6}
+.szp-sor.dt .szp-t,.szp-sor.dt .szp-u{text-decoration:line-through;color:var(--red)}
+.szp-sor.dt .szp-d{border-color:var(--red)}
+.szp-sor.dk .szp-t,.szp-sor.dk .szp-u{color:var(--green)}
+.szp-sor.dk .szp-d{border-color:var(--green)}
+.szp-sor.dt .szp-t::before{content:"🗑 "}
+.szp-sor.dk .szp-t::before{content:"📖 "}
+#kat-sz-kivdoboz .field-label,#kat-sz-tobbi .field-label{margin-bottom:6px}
+.szp-lista .szp-sor:has(.szp-d){min-height:60px;box-sizing:border-box}
+.kat-dont{border-right:1px solid var(--border)}
+.tg-atv{color:var(--txt3);font-weight:400}
+.szp-sor.ki .szp-t,.szp-sor.ki .szp-u{opacity:.45}
 .szp-sor.ki .szp-t::before{content:"⚖️ "}
 .gy-row{display:grid;grid-template-columns:1fr auto;gap:0 8px;padding:6px 10px;border-bottom:1px solid var(--border);font-size:12.5px}
 .gy-row:last-child{border-bottom:none}
@@ -812,6 +825,12 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
           <button class="big-btn2" id="kai-ell" style="display:none">↻ Ellenőrzés most</button>
         </div>
         <div class="section">
+          <h3>⚖️ A döntéseid témánként</h3>
+          <div class="box" id="kat-dontesek">–</div>
+          <div class="box" id="kat-atvetel" style="display:none"><div id="kat-atvetel-lista"></div><button class="big-btn" id="kat-atvesz" style="margin-top:8px">↪ Átveszem</button></div>
+          <div class="info">A lista nevei előtti jellel döntesz: ◻️ nincs döntés → 🗑 nem kell → ✅ kell → ⚖️ vegyes. A kivétel-szavak a ✏️ alatt vannak.<br>🗑: ingyen törlési javaslatot kap (🧭 Triage ②), ha a cikk mindegyik kategóriája 🗑. ✅: nem kap törlési javaslatot, és nem kerül a fizetős AI elé. ⚖️: cikkenként az AI dönt.<br>Csak azokra a cikkekre számít, amelyek kategóriáját te (✋) vagy az AI (🤖) adta.</div>
+        </div>
+        <div class="section">
           <h3>📋 A lista</h3>
           <button class="big-btn2" id="kat-ujkat">➕ Új kategória</button>
           <div class="info">Névre koppintás: a cikkei a főoldalon · ✏️ szerkesztés, átnevezés, összevonás, törlés. A csoportok csak az áttekintéshez vannak.</div>
@@ -1057,6 +1076,7 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
           <div class="info">Szintek: <b>5</b> Egyértelmű · <b>4</b> Nagyon valószínű · <b>3</b> Valószínű · <b>2</b> Bizonytalan · <b>1</b> Nem dönthető el. A régi, %-os cikkek sávonként kapnak szintet: 90–100 → 5, 80–89 → 4, 70–79 → 3, 55–69 → 2, alatta 1.</div>
           <div class="info">A 🧠 Ellenőrzésben ezek külön szűrhetők, és a kártyán „⚠ bizonytalan” jelet kapnak. Közös szint: ha mindhárom AI egyetért, a szintjeik átlaga (kerekítve); ha nem (⚖️ különvélemény), a két egyező AI átlaga – a harmadik a saját szintjével látszik a kártyán. A ⚖️ különvéleményesek kimaradnak az alábbi tömeges jóváhagyásból: a 🧠 szűrőben külön előhívhatók, egyesével átnézendők.</div>
 
+          <div class="box ok" id="bulk-fut" style="display:none"></div>
           <div class="bulk-box read">
             <h4>📖 Olvasásra javasoltak jóváhagyása (<span class="act-db">hr.db</span>)</h4>
             <div class="check-row"><input type="checkbox" id="bulk-read-s5"><label for="bulk-read-s5">5 – Egyértelmű <b id="bulk-read-n5"></b></label></div>
@@ -1076,7 +1096,7 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
             <button class="big-btn2" id="bulk-del-view" disabled>👁 Szúrópróba: a címek listája</button>
             <button class="big-btn danger" id="bulk-del-run" disabled>🗑 Jóváhagyom és törlöm</button>
           </div>
-          <div class="info">Csak a még eldöntetlen, nem védett cikkekre vonatkozik. A jóváhagyott cikkek „AI döntötte, te jóváhagytad” jelet kapnak – a Triage ezeket kisebb súllyal veszi figyelembe, mint a saját döntéseidet. A 🗑 jóváhagyás után a cikkek azonnal véglegesen törlődnek (előtte biztonsági mentés; a karcsú soruk a naplóba kerül). Az 1-es szint (nem dönthető el) és a ⚖️ különvéleményesek sosem kerülnek ide. A 👁 szúrópróbában koppintással kiveheted a gyanúsakat: ⚖️ jelet kapnak, és kimaradnak.</div>
+          <div class="info">Csak a még eldöntetlen, nem védett cikkekre vonatkozik. A jóváhagyott cikkek „AI döntötte, te jóváhagytad” jelet kapnak – a Triage ezeket kisebb súllyal veszi figyelembe, mint a saját döntéseidet. A 🗑 jóváhagyás után a cikkek azonnal véglegesen törlődnek (előtte biztonsági mentés; a karcsú soruk a naplóba kerül). Az 1-es szint (nem dönthető el) és a ⚖️ különvéleményesek sosem kerülnek ide. A 👁 szúrópróbában a sor gombjával te döntesz (🗑 törlöd / 📖 olvasásra teszed) – ez a saját ✋ döntésed, a Triage tanul belőle. A címre koppintva ⚖️ „később döntök” jelet kap, és kimarad.</div>
         </div>
       </div>
       <div class="set-page" data-page="del">
@@ -1179,7 +1199,12 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
         </div>
 
         <div class="section">
-          <h3>② 📋 Szabály-javaslat</h3>
+          <h3>② 📋 Ingyenes törlési javaslat</h3>
+          <div class="field-label">🗂 A kategóriákról hozott döntéseid szerint</div>
+          <div class="box" id="tg-kat-info">–</div>
+          <button class="big-btn2" id="tg-katjav" disabled>🗂 „Törölni” javaslat a 🗑 kategóriákra</button>
+          <div class="info">Csak azokra a cikkekre, amelyek kategóriáját te vagy az AI adta, és mindegyik kategóriájuk 🗑. A kivétel-szavas cikk az AI-hoz megy.</div>
+          <div class="field-label">🧩 A kijelölt szabály szerint</div>
           <div class="box" id="tg-sjav-info">–</div>
           <button class="big-btn2" id="tg-sjav">📋 „Törölni” javaslat a kivétel-szó nélkülieknek</button>
           <div class="info">AI nélkül, ingyen: a kijelölt szabály kivétel-szó nélküli cikkei „🗑 törölni · 5 – Egyértelmű” javaslatot kapnak. Nem töröl semmit – a jóváhagyás a ⑥-ban (🤖 AI fül, 👁 szúrópróba-lista) a tiéd. A védett, a tartalommal rendelkező és a más „kell” / „attól függ” szabályra is illő cikk kimarad.</div>
@@ -1188,7 +1213,7 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
         <div class="section">
           <h3>③ 🧭 Döntés a cím alapján</h3>
           <div class="field-label">Mire fusson</div>
-          <div class="seg" id="tg-mire"><button data-mire="szabaly">🧩 A kijelölt szabályokra</button><button data-mire="minden">🌐 Minden eldöntetlenre</button></div>
+          <div class="seg" id="tg-mire"><button data-mire="kat">🗂 Vegyes kategóriákra</button><button data-mire="szabaly">🧩 Kijelölt szabályokra</button><button data-mire="minden">🌐 Minden eldöntetlenre</button></div>
           <div class="field-label">Egy futás: legfeljebb ennyi cikk, a legújabbak (alap: 1000)</div>
           <div class="stepper"><button data-tg="db:-500">−</button><input type="number" id="tg-db" class="txt-input" min="1" max="500000" step="500" inputmode="numeric"><button data-tg="db:500">+</button><button class="big-btn2 tt-ok" data-tg-ok="db">✔ Alkalmaz</button></div>
           <button class="big-btn" id="tg-indit">▶ Indítás</button>
@@ -1205,11 +1230,12 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
           <div class="check-row"><input type="checkbox" id="tg-koteg"><label for="tg-koteg">📦 Kötegelt – fele ár, de órákig tarthat (csak Claude-dal); kikapcsolva ⚡ azonnal, élőben fogy</label></div>
           <button class="big-btn" id="tg-kij-tartalom">📝 Tartalom, majd 🧭 újra döntés</button>
           <div class="box" id="tg-lanc" style="display:none"></div>
+          <button class="big-btn" id="tg-lanc-megy" style="display:none">🧭 Újra döntés indítása</button>
           <button class="big-btn2" id="tg-lanc-stop" style="display:none">✖ A lánc megszakítása</button>
           <div class="field-label">📦 Kötegek</div>
           <div class="box" id="tg-kotegek">–</div>
           <button class="big-btn2" id="tg-koteg-ell">🔄 Kötegek ellenőrzése most</button>
-          <div class="info">A bizonytalanokhoz (3-as szint vagy alatta) és az olvasásra javasoltakhoz készít tartalmat (ha még nincs), a ③-ban választott körre; utána a ③ AI-jai a tartalom alapján újra döntenek. A lánc az app bezárása után is folytatódik: ha a köteg visszajött, a következő megnyitáskor magától indul az újra döntés.</div>
+          <div class="info">A bizonytalanokhoz (3-as szint vagy alatta) és az olvasásra javasoltakhoz készít tartalmat (ha még nincs), a ③-ban választott körre. Ha elkészült, az app megkérdezi, indulhat-e az újra döntés, és kiírja a várható költséget: csak azokról a cikkekről dönt, amelyekhez most készült tartalom.</div>
         </div>
 
         <div class="section">
@@ -1475,6 +1501,14 @@ body.light .szp-lista.csik>.szp-sor:nth-child(even){background:rgba(0,0,0,.045)}
       <div class="field-label">Csoport</div>
       <select id="kat-sz-csop" class="txt-input"></select>
       <input type="text" id="kat-sz-ujcsop" class="txt-input" placeholder="Az új csoport neve" style="display:none" autocomplete="off">
+      <div class="field-label">A döntésed az egész témáról (még egy nyomás: nincs döntés)</div>
+      <div class="seg" id="kat-sz-dontes"><button data-kd="kell">✅ kell</button><button data-kd="nem">🗑 nem kell</button><button data-kd="vegyes">⚖️ vegyes</button></div>
+      <div id="kat-sz-kivdoboz" style="display:none">
+        <div class="field-label">Kivétel-szavak (vesszővel) – ha ilyen szó van a cikkben, nem kap törlési javaslatot, az AI nézi meg</div>
+        <textarea id="kat-sz-kiv" class="txt-input" rows="2" placeholder="pl.: baleset, sérülés, kórház"></textarea>
+      </div>
+      <div class="field-label">Indok (az AI is megkapja, elhagyható)</div>
+      <textarea id="kat-sz-indok" class="txt-input" rows="2"></textarea>
       <div class="field-label">Leírás (egy mondat – majd az AI is ezt kapja meg)</div>
       <textarea id="kat-sz-leiras" class="txt-input" rows="2"></textarea>
       <div class="field-label">🔎 Kulcsszavak (vesszővel)</div>

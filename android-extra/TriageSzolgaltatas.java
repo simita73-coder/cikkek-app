@@ -78,9 +78,11 @@ public class TriageSzolgaltatas extends Service {
         Motor m = motor;
         if (M_INDIT.equals(a)) {
             String f = intent.getStringExtra("feladat");
+            String ind = intent.getStringExtra("indito");
             eloterbe(this, "🧭 Triage indul…", feladatNev(f));
             if (m == null || !m.isAlive()) {
                 Motor uj = new Motor(this, f == null ? "javaslat" : f);
+                uj.indito = ind == null ? "" : ind;
                 motor = uj;
                 uj.start();
             }
@@ -113,6 +115,8 @@ public class TriageSzolgaltatas extends Service {
     static String feladatNev(String f) {
         return "profil".equals(f) ? "📊 Profilkészítés" : "megjegyzes".equals(f) ? "🗒 Megjegyzések a naplóba"
                 : "szabaly".equals(f) ? "🧩 AI-javaslatok a kijelölt szabályokra"
+                : "kategoria".equals(f) ? "🗂 AI-javaslatok a vegyes kategóriákra"
+                : "lanc".equals(f) ? "📝 Újra döntés a kész tartalmakról"
                 : "masodik".equals(f) ? "🪜 2. kör: a bizonytalanok a többi AI-nak" : "🤖 AI-javaslatok";
     }
 
@@ -212,6 +216,17 @@ public class TriageSzolgaltatas extends Service {
 
     static List<Triage.Szabaly> szabalyok(SharedPreferences sp) {
         return Triage.szabalyok(olvas(new File(mappa(sp), "szabalyaim.txt")));
+    }
+
+    /** v1.23: a kategória-lista a felhasználó döntéseivel (a hr.db mappájában). */
+    static List<Kategoria.Kat> kategoriak(SharedPreferences sp) {
+        String p = path(sp, "hr");
+        return p.isEmpty() ? new ArrayList<>() : Kategoria.beolvas(olvas(new File(new File(p).getParentFile(), Kategoria.FAJL)));
+    }
+
+    /** v1.23: a saját szabályok és a kategóriákról hozott döntések az AI-nak. */
+    static String szabalySzoveg(SharedPreferences sp, List<Triage.Szabaly> szab) {
+        return (Kategoria.dontesSzoveg(kategoriak(sp)) + "\n" + Triage.szabalySzoveg(szab)).trim();
     }
 
     static String path(SharedPreferences sp, String f) {
@@ -337,16 +352,201 @@ public class TriageSzolgaltatas extends Service {
         return n;
     }
 
+    // ── v1.23: 🗂 a kategóriákról hozott döntések ──────────────────────────────────
+
+    /** Egy cikk sorsa: 0 nem illik · 1 AI · 2 a kijelölt szabály szerint törölhető · 3 ✅ kategória: kell · 4 a 🗑 kategóriája szerint törölhető. */
+    static int cikkSors(Kategoria.Dontesek kd, boolean aiKat, List<Triage.Szabaly> kij, List<Triage.Szabaly> mind,
+                        String cim, String cimkek, String kat, String url) {
+        String hol = Triage.holSzoveg(cim, cimkek, kat, url);
+        String kiv = Triage.holKivetel(cim, cimkek, url);
+        if (!aiKat) {
+            return Triage.sors(kij, mind, hol, kiv);
+        }
+        List<Triage.Szabaly> m = Triage.atNemVett(mind);
+        int s = kd.sors(kat, kiv);
+        if (s == Kategoria.S_KELL) {
+            return 3;
+        }
+        if (s == Kategoria.S_NEM) {
+            return Triage.vedi(m, hol, kiv) ? 1 : 4;
+        }
+        return s == Kategoria.S_AI ? 1 : Triage.sors(Triage.atNemVett(kij), m, hol, kiv);
+    }
+
+    interface KatBejaro {
+        /** x: [törölhető a cikk maga, AI-javaslatra vár] */
+        void sor(long id, String datum, String kat, int sors, int[] x);
+    }
+
+    /** Az eldöntetlen, ✋ / 🤖 kategóriájú cikkek, amelyek kategóriájáról van döntés. */
+    static void katBejar(SQLiteDatabase d, Kategoria.Dontesek kd, List<Triage.Szabaly> szab, KatBejaro f) {
+        if (!kd.van() || !Kategoria.vanOszlop(d)) {
+            return;
+        }
+        String[] osz = oszlopok(d);
+        Cursor c = d.rawQuery("SELECT id, COALESCE(NULLIF(pub_date, ''), add_date, ''), " + String.join(", ", osz)
+                + ", CASE WHEN " + TOROLHETO_DB + " THEN 1 ELSE 0 END, CASE WHEN " + javaslatFelt(false, false) + " THEN 1 ELSE 0 END"
+                + " FROM bookmarks WHERE " + ELDONTETLEN + " AND " + Kategoria.aiKatSql(d), null);
+        List<Triage.Szabaly> ures = new ArrayList<>();
+        try {
+            while (c.moveToNext()) {
+                int s = cikkSors(kd, true, ures, szab, c.getString(2), c.getString(3), c.getString(4), c.getString(5));
+                if (s != 0) {
+                    f.sor(c.getLong(0), c.getString(1) == null ? "" : c.getString(1), c.getString(4), s, new int[] {c.getInt(6), c.getInt(7)});
+                }
+            }
+        } finally {
+            c.close();
+        }
+    }
+
+    /** AI-ra vár-e a kategóriája szerint: ⚖️ vegyes / kivétel-szavas, vagy 🗑, de van már tartalma. */
+    static boolean katAira(int sors, int[] x) {
+        return x[1] == 1 && (sors == 1 || sors == 4 && x[0] == 0);
+    }
+
+    /** A célfájlok a 🧭 fül szerint, amelyek megvannak. */
+    static Map<String, String> celFajlok(SharedPreferences sp) {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (String c : CELOK) {
+            String p = path(sp, c);
+            if (be(sp, "cel_" + c) && !p.isEmpty() && new File(p).isFile()) {
+                m.put(c, p);
+            }
+        }
+        return m;
+    }
+
+    /** [ingyen törlésre javasolható, AI-döntésre vár, ✅ kell] a kategóriák szerint. */
+    static int[] kategoriaSzamok(Context ctx) {
+        SharedPreferences sp = prefs(ctx);
+        Kategoria.Dontesek kd = new Kategoria.Dontesek(kategoriak(sp));
+        List<Triage.Szabaly> szab = szabalyok(sp);
+        int[] n = new int[3];
+        for (String p : celFajlok(sp).values()) {
+            SQLiteDatabase d = nyit(p, false);
+            try {
+                katBejar(d, kd, szab, (id, dt, kat, s, x) -> {
+                    if (s == 4 && x[0] == 1) {
+                        n[0]++;
+                    } else if (s == 3) {
+                        n[2]++;
+                    } else if (katAira(s, x)) {
+                        n[1]++;
+                    }
+                });
+            } finally {
+                d.close();
+            }
+        }
+        return n;
+    }
+
+    /** 🗂 AI nélkül, ingyen: a csupa 🗑 kategóriájú cikkek „törölni · 5” javaslatot kapnak. Nem töröl. Fájlonként a darabszám. */
+    static Map<String, Integer> kategoriaJavaslat(Context ctx) {
+        SharedPreferences sp = prefs(ctx);
+        Kategoria.Dontesek kd = new Kategoria.Dontesek(kategoriak(sp));
+        List<Triage.Szabaly> szab = szabalyok(sp);
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : celFajlok(sp).entrySet()) {
+            Map<Long, String> l = new LinkedHashMap<>();
+            SQLiteDatabase d = nyit(e.getValue(), false);
+            try {
+                katBejar(d, kd, szab, (id, dt, kat, s, x) -> {
+                    if (s == 4 && x[0] == 1) {
+                        l.put(id, kat);
+                    }
+                });
+            } finally {
+                d.close();
+            }
+            if (!l.isEmpty()) {
+                out.put(e.getKey(), torlesJavaslat(e.getValue(), l.keySet(), id -> new String[] {"🗂 " + l.get(id) + ": nem kell (kategória-döntés)", "🗂 " + l.get(id)}));
+            }
+        }
+        return out;
+    }
+
+    /** „🗑 törölni · 5 – Egyértelmű” javaslat a megadott cikkekre; szoveg: [indoklás, a szabály neve]. */
+    static int torlesJavaslat(String path, java.util.Collection<Long> idk, java.util.function.LongFunction<String[]> szoveg) {
+        String most = Gyujto.most("yyyy-MM-dd HH:mm:ss");
+        SQLiteDatabase d = nyit(path, true);
+        int n = 0;
+        try {
+            d.beginTransaction();
+            try {
+                SQLiteStatement st = d.compileStatement("UPDATE bookmarks SET ai_decision = 'torolni', ai_score = ?, ai_reason = ?, ai_detail = ?"
+                        + " WHERE id = ? AND COALESCE(decision, '') = '' AND COALESCE(ai_decision, '') = ''");
+                for (Long id : idk) {
+                    String[] sz = szoveg.apply(id);
+                    Map<String, Object> det = new LinkedHashMap<>();
+                    det.put("szabaly", sz[1]);
+                    det.put("s", 5L);
+                    det.put("t", most);
+                    st.bindLong(1, Triage.SZINT_P[5]);
+                    st.bindString(2, sz[0]);
+                    st.bindString(3, Tartalom.Json.ir(det));
+                    st.bindLong(4, id);
+                    n += st.executeUpdateDelete();
+                }
+                st.close();
+                d.setTransactionSuccessful();
+            } finally {
+                d.endTransaction();
+            }
+        } finally {
+            d.close();
+        }
+        return n;
+    }
+
+    /** v1.23: egy cikk várható ára (mikrodollár) a bekapcsolt AI-kkal: az eddigi futások átlaga, különben a kérés hosszából. */
+    static long egyAr(Context ctx) {
+        SharedPreferences sp = prefs(ctx);
+        List<String> aik = aik(ctx);
+        long mert = sp.getLong("atlag_" + arKulcs(ctx, aik), 0);
+        if (mert > 0) {
+            return mert;
+        }
+        String sz = szabalySzoveg(sp, szabalyok(sp));
+        double o = 0;
+        for (String ai : aik) {
+            String p = Triage.profilTorzs(olvas(profilFajl(sp, ai)));
+            if (p.isEmpty()) {
+                continue;
+            }
+            Triage.Modell m = modell(ctx, ai, false);
+            long be = Triage.besorolSystem(p, sz, 1).length() * 2L / 5 + 250;       // magyar szöveg: kb. 2,5 betű / token
+            o += Tartalom.koltsegMikro(be, 160, m.arBe, m.arKi);
+        }
+        return Math.round(o);
+    }
+
+    static String arKulcs(Context ctx, List<String> aik) {
+        StringBuilder b = new StringBuilder();
+        for (String ai : aik) {
+            b.append(ai).append(':').append(modellNev(prefs(ctx), ai, false)).append(';');
+        }
+        return b.toString();
+    }
+
     /**
      * Egy szabály számai egy fájlban, egy menetben: [eldöntetlen illő, ebből AI-javaslatra váró, ebből tömegesen törölhető].
      * (v1.17: a kivétel-szó nélküli, törölhető cikkek nem várnak AI-javaslatra.)
      */
     static int[] szabalySzamol(SQLiteDatabase d, Triage.Szabaly r, List<Triage.Szabaly> mind) {
+        return szabalySzamol(d, r, mind, new Kategoria.Dontesek(new ArrayList<>()));
+    }
+
+    static int[] szabalySzamol(SQLiteDatabase d, Triage.Szabaly r, List<Triage.Szabaly> mind, Kategoria.Dontesek kd) {
         int[] n = new int[3];
         List<Triage.Szabaly> kij = java.util.Collections.singletonList(r);
-        szabalyBejar(d, ELDONTETLEN, r.kulcsszavak, new String[] {javaslatFelt(false, false), TOROLHETO_DB}, (id, dt, cim, cimkek, kat, url, x) -> {
+        szabalyBejar(d, ELDONTETLEN, r.kulcsszavak, new String[] {javaslatFelt(false, false), TOROLHETO_DB, Kategoria.aiKatSql(d)}, (id, dt, cim, cimkek, kat, url, x) -> {
+            int s = cikkSors(kd, x[2] == 1, kij, mind, cim, cimkek, kat, url);
+            if (s == 0 || s >= 3) {
+                return;                                 // v1.23: a kategóriája már eldöntötte
+            }
             n[0]++;
-            int s = Triage.sors(kij, mind, Triage.holSzoveg(cim, cimkek, kat, url), Triage.holKivetel(cim, cimkek, url));
             if (s == 2 && x[1] == 1) {
                 n[2]++;
             } else if (x[0] == 1) {
@@ -395,6 +595,7 @@ public class TriageSzolgaltatas extends Service {
     static Map<String, int[]> szabalySzamok(Context ctx) {
         SharedPreferences sp = prefs(ctx);
         List<Triage.Szabaly> szab = szabalyok(sp);
+        Kategoria.Dontesek kd = new Kategoria.Dontesek(kategoriak(sp));
         Map<String, int[]> out = new LinkedHashMap<>();
         for (Triage.Szabaly s : szab) {
             out.put(s.nev, new int[3]);
@@ -408,7 +609,7 @@ public class TriageSzolgaltatas extends Service {
             try {
                 for (Triage.Szabaly s : szab) {
                     int[] x = out.get(s.nev);
-                    int[] r = szabalySzamol(d, s, szab);
+                    int[] r = szabalySzamol(d, s, szab, kd);
                     for (int i = 0; i < 3; i++) {
                         x[i] += r[i];
                     }
@@ -433,36 +634,9 @@ public class TriageSzolgaltatas extends Service {
             nevek.append(nevek.length() == 0 ? "" : ", ").append(x.nev);
         }
         String ok = "🧩 " + nevek + ": nincs kivétel-szó (szabály-javaslat)";
-        Map<String, Object> det = new LinkedHashMap<>();
-        det.put("szabaly", nevek.toString());
-        det.put("s", 5L);
-        det.put("t", Gyujto.most("yyyy-MM-dd HH:mm:ss"));
-        String detJson = Tartalom.Json.ir(det);
         Map<String, Integer> out = new LinkedHashMap<>();
         for (Map.Entry<String, List<Long>> e : torolhetok(ctx).entrySet()) {
-            SQLiteDatabase d = nyit(path(sp, e.getKey()), true);
-            int n = 0;
-            try {
-                d.beginTransaction();
-                try {
-                    SQLiteStatement st = d.compileStatement("UPDATE bookmarks SET ai_decision = 'torolni', ai_score = ?, ai_reason = ?, ai_detail = ?"
-                            + " WHERE id = ? AND COALESCE(decision, '') = '' AND COALESCE(ai_decision, '') = ''");
-                    for (Long id : e.getValue()) {
-                        st.bindLong(1, Triage.SZINT_P[5]);
-                        st.bindString(2, ok);
-                        st.bindString(3, detJson);
-                        st.bindLong(4, id);
-                        n += st.executeUpdateDelete();
-                    }
-                    st.close();
-                    d.setTransactionSuccessful();
-                } finally {
-                    d.endTransaction();
-                }
-            } finally {
-                d.close();
-            }
-            out.put(e.getKey(), n);
+            out.put(e.getKey(), torlesJavaslat(path(sp, e.getKey()), e.getValue(), id -> new String[] {ok, nevek.toString()}));
         }
         return out;
     }
@@ -473,6 +647,7 @@ public class TriageSzolgaltatas extends Service {
         List<Triage.Szabaly> szab = szabalyok(sp);
         List<Triage.Szabaly> kij = kijeloltSzabalyok(sp, szab);
         List<String> kws = kijeloltKulcsszavak(sp, szab);
+        Kategoria.Dontesek kd = new Kategoria.Dontesek(kategoriak(sp));
         Map<String, List<Long>> out = new LinkedHashMap<>();
         for (String c : CELOK) {
             String p = path(sp, c);
@@ -482,8 +657,8 @@ public class TriageSzolgaltatas extends Service {
             List<Long> ids = new ArrayList<>();
             SQLiteDatabase d = nyit(p, false);
             try {
-                szabalyBejar(d, ELDONTETLEN, kws, new String[] {TOROLHETO_DB}, (id, dt, cim, cimkek, kat, url, x) -> {
-                    if (x[0] == 1 && Triage.sors(kij, szab, Triage.holSzoveg(cim, cimkek, kat, url), Triage.holKivetel(cim, cimkek, url)) == 2) {
+                szabalyBejar(d, ELDONTETLEN, kws, new String[] {TOROLHETO_DB, Kategoria.aiKatSql(d)}, (id, dt, cim, cimkek, kat, url, x) -> {
+                    if (x[0] == 1 && cikkSors(kd, x[1] == 1, kij, szab, cim, cimkek, kat, url) == 2) {
                         ids.add(id);
                     }
                 });
@@ -587,6 +762,8 @@ public class TriageSzolgaltatas extends Service {
         r.put("futHibas", fut ? m.hibas : 0);
         r.put("futMikro", fut ? m.mikro : 0);
         r.put("kezdet", fut ? m.t0 : 0);
+        r.put("indito", fut ? m.indito : "");                            // v1.23
+        r.put("egyAr", fut ? 0 : egyAr(ctx));                            // v1.23: egy cikk várható ára (mikrodollár)
         for (String k : new String[] {"forr_hr", "forr_hb", "forr_bm", "forr_naplo", "d_indok", "d_nelkul", "d_aiok",
                 "cel_hr", "cel_hb", "cel_bm", "csakTartalom", "veletlen", "dontottekIs", "lepcsos"}) {
             r.put(k, be(sp, k));
@@ -679,6 +856,7 @@ public class TriageSzolgaltatas extends Service {
         final SharedPreferences sp;
         final String feladat;
         final long t0 = System.currentTimeMillis();
+        volatile String indito = "";     // v1.23: te | lanc (a ④ folytatása)
         volatile boolean leall;
         volatile String okVege = "";
         volatile int db;
@@ -823,7 +1001,7 @@ public class TriageSzolgaltatas extends Service {
                 return;
             }
             List<List<Triage.Dontes>> adagok = Triage.adagok(d, sp.getInt("adag", 3000));
-            String sz = Triage.szabalySzoveg(szabalyok(sp));
+            String sz = TriageSzolgaltatas.szabalySzoveg(sp, szabalyok(sp));
             List<String> aik = aik(srv);
             ossz = aik.size() * (adagok.size() + (adagok.size() > 1 ? 1 : 0));
             int kesz = 0;
@@ -910,6 +1088,16 @@ public class TriageSzolgaltatas extends Service {
             if ("masodik".equals(feladat)) {
                 return masodikSor(dbs, n);
             }
+            if ("lanc".equals(feladat)) {
+                return lancSor(dbs);
+            }
+            Kategoria.Dontesek kd = new Kategoria.Dontesek(kategoriak(sp));
+            if ("kategoria".equals(feladat)) {
+                return katSor(dbs, kd, n);
+            }
+            if (kd.van()) {
+                return mindSor(dbs, kd, n);
+            }
             boolean veletlen = false;               // v1.20: mindig a legújabbak (a 🎲 kapcsoló megszűnt)
             List<Tetel> eld = new ArrayList<>();
             List<Tetel> dnt = new ArrayList<>();
@@ -947,10 +1135,102 @@ public class TriageSzolgaltatas extends Service {
             return out;
         }
 
+        static Tetel tetel(String cel, long id, String datum) {
+            Tetel t = new Tetel();
+            t.cel = cel;
+            t.id = id;
+            t.datum = datum == null ? "" : datum;
+            return t;
+        }
+
+        static List<Tetel> legujabbak(List<Tetel> l, int n) {
+            l.sort((a, b) -> b.datum.compareTo(a.datum));
+            return new ArrayList<>(l.subList(0, Math.min(n, l.size())));
+        }
+
+        /** v1.23: ④ – csak a lánc cikkei, amelyekhez azóta tartalom készült. */
+        List<Tetel> lancSor(Map<String, SQLiteDatabase> dbs) {
+            List<Tetel> out = new ArrayList<>();
+            Object o = Tartalom.Json.olvas(sp.getString("lancIdk", "{}"));
+            for (Map.Entry<String, SQLiteDatabase> e : dbs.entrySet()) {
+                Object l = Tartalom.Json.ut(o, e.getKey());
+                String[] idk = l == null ? new String[0] : String.valueOf(l).split(",");
+                for (int i = 0; i < idk.length; i += 500) {
+                    StringBuilder b = new StringBuilder("0");
+                    for (String x : java.util.Arrays.copyOfRange(idk, i, Math.min(idk.length, i + 500))) {
+                        if (x.trim().matches("\\d+")) {
+                            b.append(',').append(x.trim());
+                        }
+                    }
+                    Cursor c = e.getValue().rawQuery("SELECT id, COALESCE(NULLIF(pub_date, ''), add_date, '') FROM bookmarks WHERE id IN (" + b + ") AND "
+                            + javaslatFelt(false, true), null);
+                    try {
+                        while (c.moveToNext()) {
+                            out.add(tetel(e.getKey(), c.getLong(0), c.getString(1)));
+                        }
+                    } finally {
+                        c.close();
+                    }
+                }
+            }
+            return legujabbak(out, out.size());
+        }
+
+        /** v1.23: ③ 🗂 – a ⚖️ vegyes kategóriák, és a 🗑 kategóriák kivétel-szavas cikkei. */
+        List<Tetel> katSor(Map<String, SQLiteDatabase> dbs, Kategoria.Dontesek kd, int n) {
+            List<Tetel> out = new ArrayList<>();
+            List<Triage.Szabaly> szab = szabalyok(sp);
+            for (Map.Entry<String, SQLiteDatabase> e : dbs.entrySet()) {
+                katBejar(e.getValue(), kd, szab, (id, dt, kat, s, x) -> {
+                    if (katAira(s, x)) {
+                        out.add(tetel(e.getKey(), id, dt));
+                    }
+                });
+            }
+            if (!kd.van()) {
+                okVege = "Még egy kategóriáról sem döntöttél (🗂 Kategória fül)";
+            }
+            return legujabbak(out, n);
+        }
+
+        /** v1.23: ③ 🌐 – minden eldöntetlen, kivéve amit a kategóriája már eldöntött (✅ kell, 🗑 ingyen törölhető). */
+        List<Tetel> mindSor(Map<String, SQLiteDatabase> dbs, Kategoria.Dontesek kd, int n) {
+            List<Tetel> out = new ArrayList<>();
+            List<Triage.Szabaly> szab = szabalyok(sp);
+            List<Triage.Szabaly> ures = new ArrayList<>();
+            int kihagy = 0;
+            for (Map.Entry<String, SQLiteDatabase> e : dbs.entrySet()) {
+                SQLiteDatabase d = e.getValue();
+                Cursor c = d.rawQuery("SELECT id, COALESCE(NULLIF(pub_date, ''), add_date, '') AS dt, " + String.join(", ", oszlopok(d))
+                        + ", CASE WHEN " + TOROLHETO_DB + " THEN 1 ELSE 0 END, CASE WHEN " + Kategoria.aiKatSql(d) + " THEN 1 ELSE 0 END"
+                        + " FROM bookmarks WHERE " + feltetel(false) + " ORDER BY dt DESC", null);
+                int db = 0;
+                try {
+                    while (db < n && c.moveToNext()) {
+                        if (c.getInt(7) == 1) {
+                            int s = cikkSors(kd, true, ures, szab, c.getString(2), c.getString(3), c.getString(4), c.getString(5));
+                            if (s == 3 || s == 4 && c.getInt(6) == 1) {
+                                kihagy++;
+                                continue;
+                            }
+                        }
+                        out.add(tetel(e.getKey(), c.getLong(0), c.getString(1)));
+                        db++;
+                    }
+                } finally {
+                    c.close();
+                }
+            }
+            if (kihagy > 0) {
+                naploIr("🗂", kihagy + " cikk kimaradt", "a kategóriájukról már döntöttél (✅ kell / 🗑 nem kell)");
+            }
+            return legujabbak(out, n);
+        }
+
         Triage.Cikk cikk(SQLiteDatabase d, long id) {
             Cursor c = d.rawQuery("SELECT COALESCE(uid, ''), COALESCE(NULLIF(orig_title, ''), title, ''), COALESCE(NULLIF(domain, ''), source, ''), "
                     + "COALESCE(NULLIF(pub_date, ''), add_date, ''), " + Kategoria.triageSql(d) + ", COALESCE(NULLIF(TRIM(custom_tags), ''), tags, ''), "
-                    + "COALESCE(note, ''), COALESCE(decision, ''), COALESCE(url, '') FROM bookmarks WHERE id = ?", new String[] {String.valueOf(id)});
+                    + "COALESCE(note, ''), COALESCE(decision, ''), COALESCE(url, ''), CASE WHEN " + Kategoria.aiKatSql(d) + " THEN 1 ELSE 0 END FROM bookmarks WHERE id = ?", new String[] {String.valueOf(id)});
             try {
                 if (!c.moveToFirst()) {
                     return null;
@@ -966,6 +1246,7 @@ public class TriageSzolgaltatas extends Service {
                 k.osszefoglalo = c.getString(6);
                 k.dontes = c.getString(7);
                 k.url = c.getString(8);
+                k.aiKat = c.getInt(9) == 1;
                 return k;
             } finally {
                 c.close();
@@ -985,12 +1266,17 @@ public class TriageSzolgaltatas extends Service {
             boolean veletlen = false;               // v1.20: mindig a legújabbak (a 🎲 kapcsoló megszűnt)
             List<Triage.Szabaly> szab = szabalyok(sp);
             List<Triage.Szabaly> kij = kijeloltSzabalyok(sp, szab);
+            Kategoria.Dontesek kd = new Kategoria.Dontesek(kategoriak(sp));
             List<Tetel> out = new ArrayList<>();
             int[] kihagy = new int[1];
             for (Map.Entry<String, SQLiteDatabase> e : dbs.entrySet()) {
                 // v1.17: a kivétel-szó nélküli, tömegesen törölhető cikkek nem mennek az AI-hoz (azokat a 🗑 gomb törli)
-                szabalyBejar(e.getValue(), feltetel(false, false), kws, new String[] {TOROLHETO_DB}, (id, dt, cim, cimkek, kat, url, x) -> {
-                    if (x[0] == 1 && Triage.sors(kij, szab, Triage.holSzoveg(cim, cimkek, kat, url), Triage.holKivetel(cim, cimkek, url)) == 2) {
+                szabalyBejar(e.getValue(), feltetel(false, false), kws, new String[] {TOROLHETO_DB, Kategoria.aiKatSql(e.getValue())}, (id, dt, cim, cimkek, kat, url, x) -> {
+                    int s = cikkSors(kd, x[1] == 1, kij, szab, cim, cimkek, kat, url);
+                    if (s == 0 || s == 3) {
+                        return;                         // v1.23: a kategóriája szerint nem ide tartozik
+                    }
+                    if (x[0] == 1 && (s == 2 || s == 4)) {
                         kihagy[0]++;
                         return;
                     }
@@ -1002,7 +1288,7 @@ public class TriageSzolgaltatas extends Service {
                 });
             }
             if (kihagy[0] > 0) {
-                naploIr("🗑", kihagy[0] + " kivétel-szó nélküli cikk kimarad", "ezeket a 🧩 blokk 🗑 Tömeges törlés gombja törli");
+                naploIr("🗑", kihagy[0] + " kivétel-szó nélküli cikk kimarad", "ezeket a ② ingyenes javaslat gombjai intézik");
             }
             if (veletlen) {
                 Collections.shuffle(out, new Random());
@@ -1070,7 +1356,9 @@ public class TriageSzolgaltatas extends Service {
                 naploIr("🪜", "Lépcsős mód: első kör – " + Triage.NEV.get(elso), "a " + lepcsoHatar + "-es szintű vagy bizonytalanabb / kérdéses cikkek 2. körre várnak");
             }
             List<Triage.Szabaly> szab = szabalyok(sp);
-            String szSzoveg = Triage.szabalySzoveg(szab);
+            String szSzoveg = TriageSzolgaltatas.szabalySzoveg(sp, szab);
+            Kategoria.Dontesek kd = new Kategoria.Dontesek(kategoriak(sp));
+            List<Triage.Szabaly> szabKat = Triage.atNemVett(szab);  // v1.23: a besorolt cikkekre az átvett szabályok helyett a kategória szól
             int hatar = sp.getInt("kerdesSzint", 1);               // v1.18: ❓ kérdés, ha a szint ennyi vagy alatta
             int kerdesMax = Integer.MAX_VALUE;      // v1.20: minden kérdés a listába kerül
             int k = Math.max(0, sp.getInt("hasonlo", 0));          // v1.20: alapból 0 (kikapcsolva)
@@ -1114,7 +1402,10 @@ public class TriageSzolgaltatas extends Service {
                     }
                     allapot(TartalomSzolgaltatas.celFajlNev(t.cel) + ": " + Triage.vag(c.cim, 90));
                     jelez(false);
-                    List<Triage.Szabaly> illo = Triage.illo(szab, c.cim, c.cimkek, c.kategoria, c.url);
+                    List<Triage.Szabaly> illo = Triage.illo(c.aiKat ? szabKat : szab, c.cim, c.cimkek, c.kategoria, c.url);
+                    if (c.aiKat) {
+                        illo.addAll(kd.illo(c.kategoria));
+                    }
                     List<Triage.Dontes> has = idx.keres(c.cim, c.cimkek, c.kategoria, Math.max(k, 3), c.uid);
                     String user = Triage.besorolUser(c, illo, Triage.hasonloSzoveg(has.subList(0, Math.min(k, has.size()))));
                     Map<String, Triage.Modell> kerdezett = modellek;
@@ -1369,6 +1660,7 @@ public class TriageSzolgaltatas extends Service {
             Map<String, Object> s = new LinkedHashMap<>();
             s.put("feladat", feladat);
             s.put("kezdet", t0);
+            s.put("indito", indito);
             s.put("veg", veg);
             s.put("ms", veg - t0);
             s.put("db", (long) db);
@@ -1381,6 +1673,9 @@ public class TriageSzolgaltatas extends Service {
             s.put("ok", okVege);
             s.put("hiba", hibaval);
             naploIr("🏁", okVege, TartalomSzolgaltatas.dollar(mikro) + " · " + TartalomSzolgaltatas.tartam(veg - t0));
+            if (db >= 10 && mikro > 0 && !"profil".equals(feladat) && !"megjegyzes".equals(feladat)) {
+                sp.edit().putLong("atlag_" + arKulcs(srv, aik(srv)), mikro / db).apply();
+            }
             sp.edit().putString("utolso", Tartalom.Json.ir(s)).putString("naplo", naploJson())
                     .putLong("osszMikro", sp.getLong("osszMikro", 0) + mikro).apply();
             ertesit(srv, ERT_VEGE, "🧭 Triage vége · " + feladatNev(feladat), okVege + "\n" + TartalomSzolgaltatas.dollar(mikro)
